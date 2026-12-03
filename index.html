@@ -532,7 +532,7 @@ function driveStart() {
 const ACCENT = "#E4572E";
 // Numéro de version du fichier HTML — format année.mois.jour.heure(24h).minute, correspondant
 // au moment de génération de ce fichier. Affiché uniquement dans Paramètres, à côté du titre.
-const APP_VERSION = "2026.10.16.15.08";
+const APP_VERSION = "2026.12.02.21.06";
 const GOLD = "#FFEB3B";
 const OK = "#4CAF83";
 const INFO = "#4A9DE0";
@@ -587,6 +587,16 @@ function SaveButton({ dirty, onClick, disabled }) {
   );
 }
 
+// Fenêtres de dialogue simples (confirmations, choix, listes) : fond assombri centré + panneau.
+// zIndex/dim : au-dessus d'une fiche (110) ou d'une autre fenêtre (120), fond plus sombre.
+const DANGER_BORDER = "#E4572E66";
+function dialogOverlayStyle(zIndex = 100, dim = 0.6) {
+  return { position: "fixed", inset: 0, background: `rgba(0,0,0,${dim})`, zIndex, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 };
+}
+function dialogPanelStyle(maxWidth, borderColor = LINE) {
+  return { background: PANEL2, border: `1px solid ${borderColor}`, borderRadius: 20, padding: 18, maxWidth, width: "100%" };
+}
+
 // Fond assombri + alignement plein écran des 7 fiches détail modales (National, Shiny, Double,
 // Event, Interjeu, BoxGroupModal, JeuMultiSourceModal — §5septies) : réserve 150px de marge
 // basse pour ne jamais chevaucher les flèches flottantes de navigation (bottom: 92). Mutualisé
@@ -597,19 +607,14 @@ function SaveButton({ dirty, onClick, disabled }) {
 // faisait "sauter" l'artwork visuellement en naviguant ‹› entre deux Pokémon de tailles de fiche
 // différentes. Toutes les fiches démarrent maintenant au même point fixe (padding-top 20px),
 // qu'elles débordent de la page (scroll interne, voir fichePanelStyle maxHeight/overflowY) ou non.
-const FICHE_OVERLAY_STYLE = {
-  position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 100,
-  display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "20px 20px 150px",
-};
+const FICHE_OVERLAY_STYLE = { ...dialogOverlayStyle(), alignItems: "flex-start", padding: "20px 20px 150px" };
 
-// Panneau interne d'une fiche détail modale (§5septies) : même forme partout, seule la couleur
-// de bordure (accent propre à l'onglet) et la largeur max varient d'un site d'appel à l'autre.
-function fichePanelStyle(borderColor, maxWidth) {
-  return {
-    background: PANEL2, border: `1px solid ${borderColor}`, borderRadius: 20, padding: 18,
-    ...(maxWidth ? { maxWidth, width: "100%" } : {}),
-    maxHeight: "75vh", overflowY: "auto",
-  };
+// Panneau interne d'une fiche détail modale (§5septies) : même forme et même largeur partout,
+// seule la couleur de bordure (accent propre à l'onglet) varie. Sur grand écran, la classe
+// pkdx-fiche-panel le transforme en panneau latéral (voir APP_GLOBAL_CSS).
+const FICHE_MAX_WIDTH = 480;
+function fichePanelStyle(borderColor) {
+  return { ...dialogPanelStyle(FICHE_MAX_WIDTH, borderColor), maxHeight: "75vh", overflowY: "auto" };
 }
 
 // Sélecteur "Par ligne" (nombre de Pokémon par ligne en vue Grille) — mutualisé : ce bloc de
@@ -1753,6 +1758,11 @@ const DEFAULT_LOCATION = "Home 1";
 function catchLocation(rec) {
   return (rec && rec.location) || DEFAULT_LOCATION;
 }
+// Capture Shiny/Double physiquement rangée en Home 1 (emplacement absent = Home 1) — seul test
+// à utiliser pour tous les compteurs "en Home 1", jamais une comparaison recopiée en ligne.
+function isInHome1(rec) {
+  return catchLocation(rec) === DEFAULT_LOCATION;
+}
 
 // Listes de captures Shiny restreintes aux formes du catalogue Shiny (DATA.shinyCatalog) — base
 // commune des compteurs "Progression" de l'onglet Shiny et de la carte Shiny de l'onglet
@@ -2164,8 +2174,8 @@ function DriveConflictModal() {
   const s = useDriveSync();
   if (!s.choice) return null;
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-      <div style={{ background: PANEL2, border: `1px solid #E4572E66`, borderRadius: 20, padding: 18, maxWidth: 400, width: "100%" }}>
+    <div style={dialogOverlayStyle()}>
+      <div style={dialogPanelStyle(400, DANGER_BORDER)}>
         <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 14.5, color: TXT, marginBottom: 8 }}>
           Choisir la version à garder
         </div>
@@ -2289,9 +2299,57 @@ function Ring({ value, size = 54, stroke = 6, color = ACCENT, subLabel, displayT
 // indépendant des filtres), colonne de droite "Affiché" (résultat après filtres/recherche).
 // Chaque colonne peut contenir un ou plusieurs cercles (les pourcentages restent toujours en
 // cercle — voir Ring — jamais en simple texte), avec une légende texte optionnelle sous chacun.
-// `left`/`right` : { label, rings: [{ pct, color, size, stroke, onClick, caption }] }.
+// `left`/`right` : { label, rings: [{ pct, color, onClick, caption }] }.
 // Bloc de statistique simple (nombre + libellé), sans cercle — utilisé en en-tête d'onglets
 // où les anneaux de progression ont été retirés au profit d'un affichage brut (demande explicite).
+// En-tête collant des onglets (Progression / Affiché + compteurs) — même style partout.
+const STICKY_STATS_HEADER_STYLE = {
+  position: "sticky", top: 0, zIndex: 20, background: BG, paddingTop: 4, marginTop: -4,
+  display: "flex", alignItems: "flex-start", gap: 20, marginBottom: 12, flexWrap: "wrap",
+  paddingBottom: 8, borderBottom: `1px solid ${LINE}`,
+};
+
+// Progression / Affiché des journaux sans catalogue à compléter (Double, Interjeu) : l'anneau
+// mesure la part rangée en Home 1, à gauche sur tout le journal, à droite sur la liste filtrée.
+// `extraLeft`/`extraRight` : troisième ligne facultative (ex. brillants de Double).
+function CollectionStatsTable({ color, noun, total, totalHome, shown, shownHome, extraLeft, extraRight }) {
+  return (
+    <ProgressStatsTable
+      left={{ label: "Progression", rings: [{ pct: pct(totalHome, total), color, caption: [`${total} ${noun}`, `${totalHome} en Home 1`, extraLeft].filter(Boolean) }] }}
+      right={{ label: "Affiché", rings: [{ pct: pct(shownHome, shown), color: OK, caption: [`${shown} ${noun}`, `${shownHome} en Home 1`, extraRight].filter(Boolean) }] }}
+    />
+  );
+}
+
+// Décompte des emplacements autres que Home 1 ayant au moins une entrée, dans l'ordre de la
+// liste d'options (Paramètres → Emplacement) — Double et Interjeu.
+function otherLocationCounts(options, locs) {
+  const counts = {};
+  locs.forEach((loc) => { if (loc && loc !== DEFAULT_LOCATION) counts[loc] = (counts[loc] || 0) + 1; });
+  return options.filter((loc) => counts[loc]).map((loc) => ({ loc, count: counts[loc] }));
+}
+function LocationStatBlocks({ stats }) {
+  return stats.map(({ loc, count }) => (
+    <StatBlock key={loc} value={count} label={loc} color={loc === "Home 2" ? ACCENT : TXT} />
+  ));
+}
+
+// Vue Liste de tous les onglets : cartes d'au moins 260 px, autant de colonnes que la largeur
+// le permet (une seule sur téléphone, plusieurs sur ordinateur).
+const LIST_GRID_COLUMNS = "repeat(auto-fill, minmax(260px, 1fr))";
+const LIST_GRID_STYLE = { display: "grid", gridTemplateColumns: LIST_GRID_COLUMNS, gap: 8 };
+
+// Bouton "Réinitialiser" des menus Filtres — même libellé et même style dans tous les onglets,
+// affiché seulement quand au moins un filtre est actif (anyFilterActive côté appelant).
+function ResetFiltersButton({ onClick }) {
+  return <button onClick={onClick} style={{ ...tabInactive, alignSelf: "flex-start" }} title="Réinitialiser tous les filtres">↺ Réinitialiser</button>;
+}
+
+// Écran d'attente commun des onglets (données de window.storage pas encore chargées).
+function LoadingScreen() {
+  return <div style={{ padding: 40, color: MUTED, fontFamily: "Inter, sans-serif" }}>Chargement…</div>;
+}
+
 function StatBlock({ value, label, color }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", minWidth: 40 }}>
@@ -2326,7 +2384,7 @@ function ProgressStatsTable({ left, right }) {
                       <span style={{ fontFamily: "Inter, sans-serif", fontSize: 15, fontWeight: 700, color: TXT }}>{r.text}</span>
                     ) : (
                       <React.Fragment>
-                        <Ring value={r.pct} size={r.size || 54} stroke={r.stroke || 6} color={r.color || ACCENT} />
+                        <Ring value={r.pct} size={46} stroke={5} color={r.color || ACCENT} />
                         {r.caption && (
                           Array.isArray(r.caption) ? (
                             <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 1 }}>
@@ -2915,8 +2973,8 @@ function EvolutionAddChildModal({ parentLabel, familyNom, excludeKeys, onCancel,
   const [picked, setPicked] = useState(null);
   const [method, setMethod] = useState("");
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)", zIndex: 120, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }} onClick={onCancel}>
-      <div onClick={(e) => e.stopPropagation()} style={{ background: PANEL2, border: `1px solid ${LINE}`, borderRadius: 20, padding: 18, maxWidth: 360, width: "100%", maxHeight: "85vh", overflowY: "auto" }}>
+    <div style={dialogOverlayStyle(120, 0.75)} onClick={onCancel}>
+      <div onClick={(e) => e.stopPropagation()} style={{ ...dialogPanelStyle(360), maxHeight: "85vh", overflowY: "auto" }}>
         <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 14, color: TXT, marginBottom: 4 }}>Ajouter une évolution</div>
         <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11.5, color: MUTED, marginBottom: 12 }}>Depuis {parentLabel}</div>
         {!picked ? (
@@ -2954,8 +3012,8 @@ function EvolutionAddChildModal({ parentLabel, familyNom, excludeKeys, onCancel,
 function EvolutionEditLinkModal({ parentLabel, childLabel, initialMethod, onCancel, onSave, onHide, onDelete }) {
   const [method, setMethod] = useState(initialMethod || "");
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)", zIndex: 120, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }} onClick={onCancel}>
-      <div onClick={(e) => e.stopPropagation()} style={{ background: PANEL2, border: `1px solid ${LINE}`, borderRadius: 20, padding: 18, maxWidth: 360, width: "100%", maxHeight: "85vh", overflowY: "auto" }}>
+    <div style={dialogOverlayStyle(120, 0.75)} onClick={onCancel}>
+      <div onClick={(e) => e.stopPropagation()} style={{ ...dialogPanelStyle(360), maxHeight: "85vh", overflowY: "auto" }}>
         <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 14, color: TXT, marginBottom: 4 }}>Modifier ce lien</div>
         <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11.5, color: MUTED, marginBottom: 12 }}>{parentLabel} → {childLabel}</div>
         <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11.5, color: MUTED, marginBottom: 4 }}>Méthode d'évolution</div>
@@ -3164,12 +3222,12 @@ function EvolutionChainModal({ nom, forme, onClose, onEditModeChange }) {
 
   return (
     <div
-      style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.7)", zIndex: 110, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}
+      style={dialogOverlayStyle(110, 0.7)}
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        style={{ background: PANEL2, border: `1px solid ${LINE}`, borderRadius: 20, padding: 18, maxWidth: 440, width: "100%", maxHeight: "85vh", overflowY: "auto" }}
+        style={{ ...dialogPanelStyle(440), maxHeight: "85vh", overflowY: "auto" }}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 8 }}>
           <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 14.5, color: TXT }}>Chaîne d'évolution</div>
@@ -3953,11 +4011,6 @@ function FloatingActionBar({ search, setSearch, searchPlaceholder, add, menus, a
   );
 }
 
-// Suit la largeur de la fenêtre (redimensionnement / rotation) pour adapter le nombre de
-// colonnes des vues Grille — remplace le calcul CSS auto-fill précédent qui donnait des
-// résultats imprévisibles (le nombre de colonnes affiché ne suivait pas fidèlement le réglage
-// utilisateur). Ici, le nombre de colonnes effectif est calculé explicitement en JS : le plus
-// petit entre le nombre souhaité (gridCols) et celui qui tient sans écraser les cases.
 // Charge automatiquement plus d'éléments quand l'utilisateur approche du bas de la page,
 // pour éviter d'avoir à cliquer sur "Afficher plus". Le bouton reste affiché en secours
 // (ex. si JS de scroll ne se déclenche pas), mais n'est normalement plus nécessaire.
@@ -3978,6 +4031,11 @@ function useInfiniteScroll(hasMore, onLoadMore) {
   }, [hasMore]);
 }
 
+// Suit la largeur de la fenêtre (redimensionnement / rotation) pour adapter le nombre de
+// colonnes des vues Grille — remplace le calcul CSS auto-fill précédent qui donnait des
+// résultats imprévisibles (le nombre de colonnes affiché ne suivait pas fidèlement le réglage
+// utilisateur). Ici, le nombre de colonnes effectif est calculé explicitement en JS : le plus
+// petit entre le nombre souhaité (gridCols) et celui qui tient sans écraser les cases.
 function useWindowWidth() {
   const [width, setWidth] = useState(typeof window !== "undefined" ? window.innerWidth : 400);
   useEffect(() => {
@@ -4071,7 +4129,7 @@ function FloatingCardNav({ onPrev, onNext, hasPrev, hasNext, center }) {
   });
   return (
     <React.Fragment>
-      {showArrows && <button onClick={onPrev} disabled={!hasPrev} aria-label="Pokémon précédent" style={{ ...btnStyle(hasPrev), left: 16 }}>‹</button>}
+      {showArrows && <button className="pkdx-cardnav-prev" onClick={onPrev} disabled={!hasPrev} aria-label="Pokémon précédent" style={{ ...btnStyle(hasPrev), left: 16 }}>‹</button>}
       {center && (
         // Centrage par flexbox pleine largeur (jamais `transform`, ni `left: 50%` seul) : tout
         // `transform` sur cet ancestor créerait un nouveau "containing block" pour les
@@ -4080,11 +4138,11 @@ function FloatingCardNav({ onPrev, onNext, hasPrev, hasNext, center }) {
         // petit conteneur au lieu du viewport entier (fiche minuscule et coupée, piège déjà
         // rencontré). `pointerEvents: "none"` sur le conteneur + `"auto"` sur son enfant unique
         // évite de bloquer les clics sur toute la largeur de la bande.
-        <div style={{ position: "fixed", bottom: 92, left: 0, right: 0, zIndex: 105, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+        <div className="pkdx-cardnav-center" style={{ position: "fixed", bottom: 92, left: 0, right: 0, zIndex: 105, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
           <div style={{ pointerEvents: "auto" }}>{center}</div>
         </div>
       )}
-      {showArrows && <button onClick={onNext} disabled={!hasNext} aria-label="Pokémon suivant" style={{ ...btnStyle(hasNext), right: 16 }}>›</button>}
+      {showArrows && <button className="pkdx-cardnav-next" onClick={onNext} disabled={!hasNext} aria-label="Pokémon suivant" style={{ ...btnStyle(hasNext), right: 16 }}>›</button>}
     </React.Fragment>
   );
 }
@@ -4553,8 +4611,7 @@ function BoxGroupModal({ nom, forme, marque, currentGroup, options, currentJeu, 
     || jeu !== (currentJeu || "")
     || numero !== (currentNumber != null && currentNumber !== "" ? String(currentNumber) : "");
   return (
-    <div {...(hasNav ? swipeHandlers : {})} style={FICHE_OVERLAY_STYLE}>
-      <style>{`.pkdx-numero-input::placeholder { color: ${TXT}; opacity: 1; }`}</style>
+    <div {...(hasNav ? swipeHandlers : {})} className="pkdx-fiche-overlay" style={FICHE_OVERLAY_STYLE}>
       {(() => {
         // Modifier (crayon) / bascule Attrapé (§ demande explicite, "bouton plus... en bas au
         // milieu", écrit immédiatement, hors du flux Enregistrer) / Fermer / Enregistrer regroupés
@@ -4584,7 +4641,7 @@ function BoxGroupModal({ nom, forme, marque, currentGroup, options, currentJeu, 
           />
         );
       })()}
-      <div style={fichePanelStyle(LINE, 420)}>
+      <div className="pkdx-fiche-panel" style={fichePanelStyle(LINE)}>
         <FicheArtworkBlock
           editableNumero
           numeroValue={numero}
@@ -4640,7 +4697,7 @@ function PairModeBlock({
   const [search, setSearch] = useCachedState(filterCache, bucketKey, "search", "");
   const [filter, setFilter] = useCachedState(filterCache, bucketKey, "filter", "all");
   const [region, setRegion] = useCachedState(filterCache, bucketKey, "region", null);
-  const [boxGroupFilter, setBoxGroupFilter] = useState(null);
+  const [boxGroupFilter, setBoxGroupFilter] = useCachedState(filterCache, bucketKey, "boxGroupFilter", null);
   const [jeuFilter, setJeuFilter] = useCachedState(filterCache, bucketKey, "jeuFilter", null);
   // Réglages boîte/grille propres à CETTE vue (rows/cols/prefix/gridCols, § demande explicite —
   // éditables désormais depuis le bloc "Vues Jeu" de cette marque, sous le nom de la vue,
@@ -4661,9 +4718,9 @@ function PairModeBlock({
     // eslint-disable-next-line
   }, [boxSettingsReady]);
   const [grilleSortMode, setGrilleSortMode] = useCachedState(filterCache, bucketKey, "grilleSortMode", "boite");
-  const [showBoxGroup, setShowBoxGroup] = useState(false);
-  const [showBoxName, setShowBoxName] = useState(false);
-  const [showJeu, setShowJeu] = useState(false);
+  const [showBoxGroup, setShowBoxGroup] = useCachedState(filterCache, bucketKey, "showBoxGroup", false);
+  const [showBoxName, setShowBoxName] = useCachedState(filterCache, bucketKey, "showBoxName", false);
+  const [showJeu, setShowJeu] = useCachedState(filterCache, bucketKey, "showJeu", false);
   const [multiDetailKey, setMultiDetailKey] = useState(null);
   const [limit, setLimit] = useState(150);
   const windowWidth = useWindowWidth();
@@ -4774,16 +4831,13 @@ function PairModeBlock({
     toggleAlphaFor(r.nom, r.forme, () => { if (!isInPairKey(key)) setSource(key, pair.key, true); });
   };
 
+  const shownCaught = filtered.filter((r) => isInPairIdx(r.i)).length;
   return (
     <div style={{ paddingBottom: 100 }}>
-      <div style={{
-        position: "sticky", top: 0, zIndex: 20, background: BG, paddingTop: 4, marginTop: -4,
-        display: "flex", alignItems: "flex-start", gap: 20, marginBottom: 12, flexWrap: "wrap",
-        paddingBottom: 8, borderBottom: `1px solid ${LINE}`,
-      }}>
+      <div style={STICKY_STATS_HEADER_STYLE}>
         <ProgressStatsTable
-          left={{ label: pair.label, rings: [{ pct: pct(caughtHere, total), size: 46, stroke: 5, color: PURPLE, caption: `${caughtHere}/${total}` }] }}
-          right={{ label: "Affiché", rings: [{ pct: pct(filtered.filter((r) => isInPairIdx(r.i)).length, filtered.length), size: 46, stroke: 5, color: OK, caption: `${filtered.length}` }] }}
+          left={{ label: pair.label, rings: [{ pct: pct(caughtHere, total), color: PURPLE, caption: `${caughtHere}/${total}` }] }}
+          right={{ label: "Affiché", rings: [{ pct: pct(shownCaught, filtered.length), color: OK, caption: `${shownCaught}/${filtered.length}` }] }}
         />
         <StatBlock value={boxesWithPokemonCount} label="boîtes" color={TXT} />
       </div>
@@ -4872,7 +4926,7 @@ function PairModeBlock({
       )}
 
       {viewMode === "list" && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 8 }}>
+        <div style={LIST_GRID_STYLE}>
           {filtered.slice(0, limit).map((r) => {
             const key = boxGroupKeyFor(r.nom, r.forme);
             const isCaught = isInPairIdx(r.i);
@@ -4991,7 +5045,7 @@ function PairModeBlock({
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                   <StatusFilterPills value={filter} onChange={setFilter} />
                   {anyFilterActive && (
-                    <button onClick={resetFilters} style={tabInactive} title="Réinitialiser tous les filtres">↺</button>
+                    <ResetFiltersButton onClick={resetFilters} />
                   )}
                 </div>
                 <MultiSelectFilter label="Région" options={regions} selected={region} onChange={setRegion} width="100%" />
@@ -5089,8 +5143,8 @@ function JeuViewsSettingsModal({ marque, views, addView, removeView, updateView,
   const PSEUDO_VIEWS = [{ key: "__home__", label: "Home" }, { key: "__home_jeu__", label: "Home + Jeu" }];
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-      <div style={{ background: PANEL2, border: `1px solid ${LINE}`, borderRadius: 20, padding: 18, maxWidth: 420, width: "100%", maxHeight: "85vh", overflowY: "auto" }}>
+    <div style={dialogOverlayStyle()}>
+      <div style={{ ...dialogPanelStyle(420), maxHeight: "85vh", overflowY: "auto" }}>
         <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 15, color: TXT, marginBottom: 4 }}>Vues Jeu — {marque}</div>
         <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11.5, color: MUTED, marginBottom: 14 }}>
           Chaque vue liste les Pokémon disponibles dans au moins un de ses jeux, et compte pour 1 dans le badge "x/max" de la vue Home + jeu.
@@ -5259,6 +5313,9 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
   // arrière-plan (persistance des filtres entre changements d'onglet).
   useEffect(() => {
     if (!initialFilter) return;
+    // Arrivée depuis Progression : on repart de filtres vierges pour que la liste affichée
+    // corresponde exactement au nombre cliqué (sinon les filtres mémorisés de l'onglet s'ajoutent).
+    resetFilters();
     if (initialFilter.status) setFilter(initialFilter.status);
     if (initialFilter.region) setRegion(new Set([initialFilter.region]));
     if (initialFilter.jeu) setJeuFilter(new Set([initialFilter.jeu]));
@@ -5602,10 +5659,12 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
     return set.size;
   }, [currentRows, currentBoxInfo]);
   const [groupEditTarget, setGroupEditTarget] = useState(null); // index dans `rows`
-  const [showBoxGroup, setShowBoxGroup] = useState(false); // options d'affichage : groupe sous le nom
-  const [showBoxName, setShowBoxName] = useState(false); // options d'affichage : nom de boîte sous le nom
-  const [showJeu, setShowJeu] = useState(false); // options d'affichage : Jeu - DO sous le nom
-  const [boxGroupFilter, setBoxGroupFilter] = useState(null); // null = tous, ou Set de groupes cochés
+  // Options d'affichage du menu Vue et filtre Groupe de boîte : mémorisés par onglet comme les
+  // autres filtres (useCachedState), pour ne pas être perdus en changeant d'onglet.
+  const [showBoxGroup, setShowBoxGroup] = useCachedState(filterCache, gameKey, "showBoxGroup", false); // groupe sous le nom
+  const [showBoxName, setShowBoxName] = useCachedState(filterCache, gameKey, "showBoxName", false); // nom de boîte sous le nom
+  const [showJeu, setShowJeu] = useCachedState(filterCache, gameKey, "showJeu", false); // Jeu - DO sous le nom
+  const [boxGroupFilter, setBoxGroupFilter] = useCachedState(filterCache, gameKey, "boxGroupFilter", null); // null = tous, ou Set de groupes cochés
   const [jeuFilter, setJeuFilter] = useCachedState(filterCache, gameKey, "jeuFilter", null); // null = tous, ou Set de valeurs Jeu - DO cochées
   // Filtre "Disponibilité" (§ demande explicite) : uniquement pour les marques avec au moins une
   // vue Jeu configurée (voir marqueGamesWithHome plus bas). Options = "home" (appartenance à la
@@ -5656,7 +5715,7 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
         const recs = shinyCatchesLive[key] || [];
         // Seuls les Shiny physiquement dans Home 1 doivent être ajoutés ici (voir Home 1 /
         // doc §7bis) — un Shiny gardé ailleurs ne doit pas apparaître comme attrapé sur ce jeu.
-        if (!recs.some((rec) => rec.marque === gameKey && (rec.location || DEFAULT_LOCATION) === "Home 1")) return;
+        if (!recs.some((rec) => rec.marque === gameKey && isInHome1(rec))) return;
         const sep = key.indexOf("|");
         const nom = sep === -1 ? key : key.slice(0, sep);
         const forme = sep === -1 ? null : (key.slice(sep + 1) || null);
@@ -5863,7 +5922,7 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
   };
 
   if (!ready || !effective) {
-    return <div style={{ padding: 40, color: MUTED, fontFamily: "Inter, sans-serif" }}>Chargement…</div>;
+    return <LoadingScreen />;
   }
 
   if (gameKey === "Go" && goSubView === "go1") {
@@ -5916,19 +5975,15 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
 
   return (
     <div style={{ paddingBottom: 100 }}>
-      <div style={{
-        position: "sticky", top: 0, zIndex: 20, background: BG, paddingTop: 4, marginTop: -4,
-        display: "flex", alignItems: "flex-start", gap: 20, marginBottom: 12, flexWrap: "wrap",
-        paddingBottom: 8, borderBottom: `1px solid ${LINE}`,
-      }}>
+      <div style={STICKY_STATS_HEADER_STYLE}>
         <ProgressStatsTable
           left={{
             label: "Progression",
-            rings: [{ pct: pct(caught, total), size: 46, stroke: 5, color: ACCENT, onClick: onOpenProgress ? () => onOpenProgress(gameKey) : undefined, caption: `${caught}/${total}` }],
+            rings: [{ pct: pct(caught, total), color: ACCENT, onClick: onOpenProgress ? () => onOpenProgress(gameKey) : undefined, caption: `${caught}/${total}` }],
           }}
           right={{
             label: "Affiché",
-            rings: [{ pct: pct(combinedStats.matchedCount, combinedStats.matchedTotal), size: 46, stroke: 5, color: OK, caption: `${combinedStats.matchedCount}/${combinedStats.matchedTotal}` }],
+            rings: [{ pct: pct(combinedStats.matchedCount, combinedStats.matchedTotal), color: OK, caption: `${combinedStats.matchedCount}/${combinedStats.matchedTotal}` }],
           }}
         />
         <StatBlock value={boxesWithPokemonCount} label="boîtes" color={TXT} />
@@ -6143,11 +6198,7 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
       )}
 
       {viewMode === "list" && (
-        <div style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))",
-          gap: 8,
-        }}>
+        <div style={LIST_GRID_STYLE}>
           {filtered.slice(0, limit).map((r) => {
             const isCaught = !!displayEffective[r.i];
             const sourcedOnly = isSourcedOnly(r.i);
@@ -6281,7 +6332,7 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                   <StatusFilterPills value={filter} onChange={setFilter} />
                   {anyFilterActive && (
-                    <button onClick={resetFilters} style={tabInactive} title="Réinitialiser tous les filtres">↺</button>
+                    <ResetFiltersButton onClick={resetFilters} />
                   )}
                 </div>
                 <MultiSelectFilter label="Région" options={regions} selected={region} onChange={setRegion} width="100%" />
@@ -6657,6 +6708,9 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
   // nouvel envoi, pour fonctionner même si cet onglet reste monté en arrière-plan.
   useEffect(() => {
     if (!initialFilter) return;
+    // Arrivée depuis Progression : on repart de filtres vierges pour que la liste affichée
+    // corresponde exactement au nombre cliqué (sinon les filtres mémorisés de l'onglet s'ajoutent).
+    resetFilters();
     if (initialFilter.status) setFilter(initialFilter.status);
     if (initialFilter.region) setRegion(new Set([initialFilter.region]));
     if (initialFilter.marque) setMarque(new Set([initialFilter.marque]));
@@ -6841,7 +6895,7 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
   );
 
   const homeTotalCount = useMemo(
-    () => catalogRecordLists.reduce((a, arr) => a + arr.filter((rec) => catchLocation(rec) === DEFAULT_LOCATION).length, 0),
+    () => catalogRecordLists.reduce((a, arr) => a + arr.filter((rec) => isInHome1(rec)).length, 0),
     [catalogRecordLists]
   );
 
@@ -6929,7 +6983,7 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
       if (matching.length > 0) {
         forms++;
         doublons += matching.length - 1;
-        homeCount += matching.filter((rec) => catchLocation(rec) === "Home 1").length;
+        homeCount += matching.filter((rec) => isInHome1(rec)).length;
       }
     });
     return { forms, formsTotal, doublons, total: forms + doublons, homeCount };
@@ -6997,23 +7051,19 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
   };
   const shinySwipeHandlers = useCardSwipeNav(!!selected && filtered.length > 1, () => goShinyNav(-1), () => goShinyNav(1));
 
-  if (!ready || !catches) return <div style={{ padding: 40, color: MUTED, fontFamily: "Inter, sans-serif" }}>Chargement…</div>;
+  if (!ready || !catches) return <LoadingScreen />;
 
   const selectedEntry = selected ? catalog.find((r) => keyOf(r[1], r[2]) === selected) : null;
 
   return (
     <div style={{ paddingBottom: 100 }}>
-      <div style={{
-        position: "sticky", top: 0, zIndex: 20, background: BG, paddingTop: 4, marginTop: -4,
-        display: "flex", alignItems: "flex-start", gap: 20, marginBottom: 12, flexWrap: "wrap",
-        paddingBottom: 8, borderBottom: `1px solid ${LINE}`,
-      }}>
+      <div style={STICKY_STATS_HEADER_STYLE}>
         <ProgressStatsTable
           left={{
             label: "Progression",
             rings: [
               {
-                pct: pct(caughtSpeciesCount, totalUniqueFormes), size: 46, stroke: 5, color: GOLD,
+                pct: pct(caughtSpeciesCount, totalUniqueFormes), color: GOLD,
                 onClick: onOpenProgress ? () => onOpenProgress() : undefined,
                 caption: [`${caughtSpeciesCount}/${totalUniqueFormes} formes`, `${totalCaptures} captures`, `${homeTotalCount} en Home 1`],
               },
@@ -7023,7 +7073,7 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
             label: "Affiché",
             rings: [
               {
-                pct: pct(filteredStats.forms, filteredStats.formsTotal), size: 46, stroke: 5, color: GOLD,
+                pct: pct(filteredStats.forms, filteredStats.formsTotal), color: GOLD,
                 caption: [`${filteredStats.forms}/${filteredStats.formsTotal} formes`, `${filteredStats.total} captures`, `${filteredStats.homeCount} en Home 1`],
               },
             ],
@@ -7044,7 +7094,7 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
         const current = rowsToShow[cp];
         const hasShinyNav = filtered.length > 1;
         return (
-        <div {...(hasShinyNav ? shinySwipeHandlers : {})} style={FICHE_OVERLAY_STYLE}>
+        <div {...(hasShinyNav ? shinySwipeHandlers : {})} className="pkdx-fiche-overlay" style={FICHE_OVERLAY_STYLE}>
           <FloatingCardNav
             onPrev={() => goShinyNav(-1)}
             onNext={() => goShinyNav(1)}
@@ -7062,7 +7112,7 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
               </div>
             )}
           />
-          <div style={fichePanelStyle(`${GOLD}66`, 460)}>
+          <div className="pkdx-fiche-panel" style={fichePanelStyle(`${GOLD}66`)}>
             {(() => {
               const info = natInfoFor(selectedEntry[1], selectedEntry[2]);
               const evoLabel = formatEvolution(DATA.evolutionMode[selectedEntry[1] + "|" + (selectedEntry[2] || "")]);
@@ -7119,7 +7169,7 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
                       ↔ Suivi dans Interjeu jusqu'à l'arrivée en {DEFAULT_LOCATION}.
                     </div>
                   )}
-                  {catchLocation(rec) !== DEFAULT_LOCATION && !rec.fromInterjeu && (
+                  {!isInHome1(rec) && !rec.fromInterjeu && (
                     <button
                       onClick={async () => {
                         const nom = selectedEntry[1];
@@ -7182,7 +7232,7 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
             const occIdx = occurrenceIndexOf.get(r.i) || 0;
             // Vue grille : ne considérer que les Shiny physiquement dans Home 1 (voir Home 1 /
             // doc §7bis) — un Shiny gardé ailleurs ne doit pas apparaître comme "attrapé" ici.
-            const recs = recordsFor(r.key).filter((rec) => (rec.location || DEFAULT_LOCATION) === "Home 1");
+            const recs = recordsFor(r.key).filter((rec) => isInHome1(rec));
             const sortedRecs = [...recs].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
             const isCaught = !!sortedRecs[occIdx];
             return (
@@ -7200,11 +7250,7 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
       )}
 
       {viewMode === "list" && (
-      <div style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))",
-        gap: 8,
-      }}>
+      <div style={LIST_GRID_STYLE}>
         {filtered.slice(0, limit).map((r) => {
           const recs = recordsFor(r.key);
           const sortedRecs = [...recs].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
@@ -7214,7 +7260,7 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
           const isCaught = !!recForRow;
           const hasAlpha = !!(recForRow && recForRow.alpha);
           const hasGmax = !!(recForRow && recForRow.gmax);
-          const awayLocation = recForRow && catchLocation(recForRow) !== DEFAULT_LOCATION ? catchLocation(recForRow) : null;
+          const awayLocation = recForRow && !isInHome1(recForRow) ? catchLocation(recForRow) : null;
           const isFormeMode = viewMode === "list" && listSubMode === "forme";
           const checkLabel = isFormeMode ? (n > 1 ? "×" + n : n === 1 ? "✓" : "") : (isCaught ? "✓" : "");
           const marquesLabel = isFormeMode
@@ -7312,7 +7358,7 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                   <StatusFilterPills value={filter} onChange={setFilter} />
                   {anyFilterActive && (
-                    <button onClick={resetFilters} style={tabInactive} title="Réinitialiser tous les filtres">↺</button>
+                    <ResetFiltersButton onClick={resetFilters} />
                   )}
                 </div>
                 <MultiSelectFilter
@@ -7399,6 +7445,9 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
   // même si cet onglet reste monté en arrière-plan.
   useEffect(() => {
     if (!initialFilter) return;
+    // Arrivée depuis Progression : on repart de filtres vierges pour que la liste affichée
+    // corresponde exactement au nombre cliqué (sinon les filtres mémorisés de l'onglet s'ajoutent).
+    resetFilters();
     if (initialFilter.marque) setMarqueFilter(new Set([initialFilter.marque]));
     if (initialFilter.jeu) setJeuFilter(new Set([initialFilter.jeu]));
     if (initialFilter.home) setLocationFilter(new Set([DEFAULT_LOCATION]));
@@ -7445,8 +7494,8 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
     rows.sort((a, b) => {
       // Les doublons "pas encore attrapés" (créés depuis Interjeu, transfert non confirmé)
       // sont relégués à la fin de la liste, quel que soit leur numéro national (demande explicite).
-      const aPending = catchLocation(a.rec) !== DEFAULT_LOCATION ? 1 : 0;
-      const bPending = catchLocation(b.rec) !== DEFAULT_LOCATION ? 1 : 0;
+      const aPending = !isInHome1(a.rec) ? 1 : 0;
+      const bPending = !isInHome1(b.rec) ? 1 : 0;
       if (aPending !== bPending) return aPending - bPending;
       return natSortValue(a.n) - natSortValue(b.n);
     });
@@ -7459,13 +7508,13 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
 
   const total = catalog.length;
   const totalShiny = useMemo(() => catalog.filter((r) => r.rec.shiny).length, [catalog]);
-  const totalHome = useMemo(() => catalog.filter((r) => catchLocation(r.rec) === DEFAULT_LOCATION).length, [catalog]);
-  const totalShinyHome = useMemo(() => catalog.filter((r) => r.rec.shiny && catchLocation(r.rec) === DEFAULT_LOCATION).length, [catalog]);
+  const totalHome = useMemo(() => catalog.filter((r) => isInHome1(r.rec)).length, [catalog]);
+  const totalShinyHome = useMemo(() => catalog.filter((r) => r.rec.shiny && isInHome1(r.rec)).length, [catalog]);
   // Nombre de boîtes contenant au moins un Pokémon (§ demande explicite) : pour Double, ne
   // compter que les boîtes ayant au moins une entrée physiquement en Home 1.
   const boxesWithPokemonCount = useMemo(() => {
     const set = new Set();
-    catalog.forEach((r) => { if (catchLocation(r.rec) === DEFAULT_LOCATION) set.add(r.nboite); });
+    catalog.forEach((r) => { if (isInHome1(r.rec)) set.add(r.nboite); });
     return set.size;
   }, [catalog]);
   // Liste des emplacements pour le filtre et le champ "Emplacement" de la fiche détail — même
@@ -7474,6 +7523,7 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
     const discovered = catalog.map((r) => catchLocation(r.rec)).filter(Boolean);
     return orderedList([DEFAULT_LOCATION, ...customLocations], discovered);
   }, [catalog, customLocations]);
+  const otherLocationStats = useMemo(() => otherLocationCounts(locations, catalog.map((r) => catchLocation(r.rec))), [locations, catalog]);
 
   const marques = useMemo(() => {
     const discovered = catalog.map((r) => r.rec.marque).filter(Boolean);
@@ -7586,19 +7636,19 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
     persist(next);
   };
 
-  if (!ready || !catches) return <div style={{ padding: 40, color: MUTED, fontFamily: "Inter, sans-serif" }}>Chargement…</div>;
+  if (!ready || !catches) return <LoadingScreen />;
 
   return (
     <div style={{ paddingBottom: 100 }}>
-      <div style={{
-        position: "sticky", top: 0, zIndex: 20, background: BG, paddingTop: 4, marginTop: -4,
-        display: "flex", alignItems: "center", gap: 20, marginBottom: 12, flexWrap: "wrap",
-        paddingBottom: 8, borderBottom: `1px solid ${LINE}`,
-      }}>
-        <StatBlock value={total} label="doublons" color={TXT} />
-        <StatBlock value={totalHome} label="dans Home" color={OK} />
-        <StatBlock value={totalShiny} label="brillants" color={GOLD} />
-        <StatBlock value={totalShinyHome} label="brillants Home" color={GOLD} />
+      <div style={STICKY_STATS_HEADER_STYLE}>
+        <CollectionStatsTable
+          color={ACCENT} noun="doublons"
+          total={total} totalHome={totalHome}
+          shown={filtered.length} shownHome={filtered.filter((r) => isInHome1(r.rec)).length}
+          extraLeft={`${totalShiny} brillants (${totalShinyHome} en Home 1)`}
+          extraRight={`${filtered.filter((r) => r.rec.shiny).length} brillants`}
+        />
+        <LocationStatBlocks stats={otherLocationStats} />
         <StatBlock value={boxesWithPokemonCount} label="boîtes" color={TXT} />
       </div>
 
@@ -7617,7 +7667,7 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
         const evoLabel = formatEvolution(DATA.evolutionMode[selNom + "|" + (selForme || "")]);
         const hasDoubleNav = doubleNavKeys.length > 1;
         return (
-        <div {...(hasDoubleNav ? doubleSwipeHandlers : {})} style={FICHE_OVERLAY_STYLE}>
+        <div {...(hasDoubleNav ? doubleSwipeHandlers : {})} className="pkdx-fiche-overlay" style={FICHE_OVERLAY_STYLE}>
           <FloatingCardNav
             onPrev={() => goDoubleNav(-1)}
             onNext={() => goDoubleNav(1)}
@@ -7631,7 +7681,7 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
               </div>
             )}
           />
-          <div style={fichePanelStyle(`${GOLD}66`, 460)}>
+          <div className="pkdx-fiche-panel" style={fichePanelStyle(`${GOLD}66`)}>
             {/* Pas de badge Attrapé/Manquant ici (§ demande explicite du 2026-09-02, "attrapé
                 partout") : une fiche Double représente toujours un exemplaire déjà réellement
                 possédé (le "+" ci-dessus en ajoute un, "Supprimer" plus bas en retire un) — il
@@ -7747,7 +7797,7 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
                       ↔ Suivi dans Interjeu jusqu'à l'arrivée en {DEFAULT_LOCATION}.
                     </div>
                   )}
-                  {catchLocation(rec) !== DEFAULT_LOCATION && !rec.fromInterjeu && (
+                  {!isInHome1(rec) && !rec.fromInterjeu && (
                     <button
                       onClick={async () => {
                         const link = { nom: selNom, forme: selForme, nomApres: selNom, formeApres: selForme, marque: rec.marque || "" };
@@ -7793,8 +7843,8 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
             <BoxCell
               nom={it.nom} forme={it.forme} caught color={it.rec.shiny ? GOLD : ACCENT}
               shinySprite={it.rec.shiny}
-              dashed={catchLocation(it.rec) !== DEFAULT_LOCATION}
-              badge={catchLocation(it.rec) !== DEFAULT_LOCATION ? "⏳" : null}
+              dashed={!isInHome1(it.rec)}
+              badge={!isInHome1(it.rec) ? "⏳" : null}
               onClick={() => openEntry(it.key, it.recIdx)}
             />
           )}
@@ -7802,12 +7852,12 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
       )}
 
       {viewMode === "list" && (
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: 8 }}>
+      <div style={LIST_GRID_STYLE}>
         {filtered.slice(0, limit).map((r) => (
           <button key={r.i} onClick={() => openEntry(r.key, r.recIdx)} style={{
             display: "flex", alignItems: "center", gap: 10, textAlign: "left",
             background: r.key === selected ? "rgba(255,197,61,0.18)" : "rgba(255,197,61,0.10)",
-            border: `1px ${catchLocation(r.rec) !== DEFAULT_LOCATION ? "dashed" : "solid"} ${r.rec.shiny ? GOLD : ACCENT}`,
+            border: `1px ${!isInHome1(r.rec) ? "dashed" : "solid"} ${r.rec.shiny ? GOLD : ACCENT}`,
             borderRadius: 18, padding: "7px 12px", cursor: "pointer",
           }}>
             <Sprite nom={r.nom} forme={r.forme} size={32} shiny={r.rec.shiny} />
@@ -7825,7 +7875,7 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
               {r.rec.shiny && (
                 <span style={{ fontSize: 14, fontWeight: 900, color: GOLD, flexShrink: 0 }}>✦</span>
               )}
-              {catchLocation(r.rec) !== DEFAULT_LOCATION && (
+              {!isInHome1(r.rec) && (
                 <span title={`Pas encore ${DEFAULT_LOCATION} — actuellement : ${catchLocation(r.rec)}`} style={{ fontSize: 10, fontWeight: 700, color: MUTED, border: `1px solid ${LINE}`, borderRadius: 6, padding: "1px 4px", flexShrink: 0 }}>⏳</span>
               )}
             </div>
@@ -7847,7 +7897,7 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
             render: () => (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {anyFilterActive && (
-                  <button onClick={resetFilters} style={{ ...tabInactive, alignSelf: "flex-start" }} title="Réinitialiser les filtres">↺ Réinitialiser</button>
+                  <ResetFiltersButton onClick={resetFilters} />
                 )}
                 <MultiSelectFilter
                   label="Emplacement"
@@ -7984,6 +8034,9 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
   // même si cet onglet reste monté en arrière-plan.
   useEffect(() => {
     if (!initialFilter) return;
+    // Arrivée depuis Progression : on repart de filtres vierges pour que la liste affichée
+    // corresponde exactement au nombre cliqué (sinon les filtres mémorisés de l'onglet s'ajoutent).
+    resetFilters();
     if (initialFilter.status) setFilter(initialFilter.status);
     if (initialFilter.marque) setMarqueFilter(new Set([initialFilter.marque]));
     if (initialFilter.boite !== undefined) setBoiteFilter(new Set([initialFilter.boite ? "oui" : "non"]));
@@ -8145,28 +8198,24 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
     closeEntry();
   };
 
-  if (!ready || !events) return <div style={{ padding: 40, color: MUTED, fontFamily: "Inter, sans-serif" }}>Chargement…</div>;
+  if (!ready || !events) return <LoadingScreen />;
 
   const selectedEntry = selected ? catalog.find((r) => r.key === selected) : null;
 
   return (
     <div style={{ paddingBottom: 100 }}>
-      <div style={{
-        position: "sticky", top: 0, zIndex: 20, background: BG, paddingTop: 4, marginTop: -4,
-        display: "flex", alignItems: "flex-start", gap: 20, marginBottom: 18, flexWrap: "wrap",
-        paddingBottom: 8, borderBottom: `1px solid ${LINE}`,
-      }}>
+      <div style={STICKY_STATS_HEADER_STYLE}>
         <ProgressStatsTable
           left={{
             label: "Progression",
             rings: [
-              { pct: 100, size: 46, stroke: 5, color: EVENTORANGE, caption: `${total} events` },
-              { pct: pct(totalAttrape, total), size: 46, stroke: 5, color: OK, caption: `${totalAttrape} attrapés` },
+              { pct: 100, color: EVENTORANGE, caption: `${total} events` },
+              { pct: pct(totalAttrape, total), color: OK, caption: `${totalAttrape} attrapés` },
             ],
           }}
           right={{
             label: "Affiché",
-            rings: [{ pct: pct(filtered.length, total), size: 46, stroke: 5, color: EVENTORANGE, caption: `${filtered.length}/${total}` }],
+            rings: [{ pct: pct(filtered.filter((r) => r.attrape).length, filtered.length), color: OK, caption: `${filtered.filter((r) => r.attrape).length}/${filtered.length}` }],
           }}
         />
         <StatBlock value={boxesWithPokemonCount} label="boîtes" color={TXT} />
@@ -8180,7 +8229,7 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
         const evoLabel = formatEvolution(DATA.evolutionMode[r.nom + "|" + (r.forme || "")]);
         const hasEventNav = filtered.length > 1;
         return (
-        <div {...(hasEventNav ? eventSwipeHandlers : {})} style={FICHE_OVERLAY_STYLE}>
+        <div {...(hasEventNav ? eventSwipeHandlers : {})} className="pkdx-fiche-overlay" style={FICHE_OVERLAY_STYLE}>
           <FloatingCardNav
             onPrev={() => goEventNav(-1)}
             onNext={() => goEventNav(1)}
@@ -8198,7 +8247,7 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
               </div>
             )}
           />
-          <div style={fichePanelStyle(`${EVENTORANGE}66`, 460)}>
+          <div className="pkdx-fiche-panel" style={fichePanelStyle(`${EVENTORANGE}66`)}>
             <FicheArtworkBlock n={r.nat} caught={r.attrape} onToggleCaught={() => updateCustom(r.idx, "attrape", !r.attrape)}>
               <Sprite nom={r.nom} forme={r.forme} size={96} shiny={r.shiny} />
             </FicheArtworkBlock>
@@ -8343,7 +8392,7 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
       )}
 
       {viewMode === "list" && (
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: 8 }}>
+      <div style={LIST_GRID_STYLE}>
         {filtered.slice(0, limit).map((r) => (
           <div
             key={r.i}
@@ -8428,7 +8477,7 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                   <StatusFilterPills value={filter} onChange={setFilter} />
                   {anyFilterActive && (
-                    <button onClick={resetFilters} style={tabInactive} title="Réinitialiser les filtres">↺</button>
+                    <ResetFiltersButton onClick={resetFilters} />
                   )}
                 </div>
                 <MultiSelectFilter
@@ -8605,11 +8654,6 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
   const [versFilter, setVersFilter] = useCachedState(filterCache, "interjeu", "versFilter", null);
   const [marqueFilter, setMarqueFilter] = useCachedState(filterCache, "interjeu", "marqueFilter", null);
   const [jeuFilter, setJeuFilter] = useCachedState(filterCache, "interjeu", "jeuFilter", null); // null (Tous) | Set des valeurs Jeu - DO
-  // Filtre reçu depuis Progression (National) — appliqué à chaque nouvel envoi, pour fonctionner
-  // même si cet onglet reste monté en arrière-plan. Le filtre "Où = Home" (ligne "Interjeu (Home 1)"
-  // du récap) ne peut être posé qu'une fois le catalogue chargé (ouOptions dépend des données),
-  // d'où l'utilisation d'une ref réarmée à chaque nouvelle demande.
-  const wantsHomeFilter = useRef(false);
   // Suivi des entrées Shiny/Double actuellement taguées "fromInterjeu", d'une exécution de
   // l'effet à l'autre — permet de détecter le cas "l'exemplaire lié a été supprimé" (disparu du
   // catalogue sans être passé par une confirmation), en plus des deux cas déjà gérés ci-dessous.
@@ -8639,7 +8683,7 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
         if (!rec.fromInterjeu) return;
         currentTagged[linkId(rec.fromInterjeu)] = rec.fromInterjeu;
         const it = findMatchingItem(rec.fromInterjeu);
-        if (catchLocation(rec) === DEFAULT_LOCATION || (it && it.ou === DEFAULT_LOCATION)) {
+        if (isInHome1(rec) || (it && it.ou === DEFAULT_LOCATION)) {
           confirmedLinks.push(rec.fromInterjeu);
         }
       }));
@@ -8649,7 +8693,7 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
         if (!rec.fromInterjeu) return;
         currentTagged[linkId(rec.fromInterjeu)] = rec.fromInterjeu;
         const it = findMatchingItem(rec.fromInterjeu);
-        if (catchLocation(rec) === DEFAULT_LOCATION || (it && it.ou === DEFAULT_LOCATION)) {
+        if (isInHome1(rec) || (it && it.ou === DEFAULT_LOCATION)) {
           confirmedLinks.push(rec.fromInterjeu);
         }
       }));
@@ -8665,36 +8709,24 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
     }
 
     const confirmedIds = new Set(confirmedLinks.map(linkId));
-    let shinyChanged = false;
-    let nextShiny = null;
-    if (shinyCatchesData) {
-      nextShiny = { ...shinyCatchesData };
-      Object.keys(nextShiny).forEach((k) => {
-        nextShiny[k] = (nextShiny[k] || []).map((rec) => {
-          if (rec.fromInterjeu && confirmedIds.has(linkId(rec.fromInterjeu))) {
-            shinyChanged = true;
-            const { fromInterjeu, ...rest } = rec;
-            return rest;
-          }
-          return rec;
+    // Retire le tag "fromInterjeu" des captures dont le lien vient d'être confirmé — même
+    // traitement pour Shiny et Double. Retourne null si rien n'a changé.
+    const stripConfirmed = (data) => {
+      if (!data) return null;
+      let changed = false;
+      const next = {};
+      Object.keys(data).forEach((k) => {
+        next[k] = (data[k] || []).map((rec) => {
+          if (!rec.fromInterjeu || !confirmedIds.has(linkId(rec.fromInterjeu))) return rec;
+          changed = true;
+          const { fromInterjeu, ...rest } = rec;
+          return rest;
         });
       });
-    }
-    let doubleChanged = false;
-    let nextDouble = null;
-    if (doubleCatchesData) {
-      nextDouble = { ...doubleCatchesData };
-      Object.keys(nextDouble).forEach((k) => {
-        nextDouble[k] = (nextDouble[k] || []).map((rec) => {
-          if (rec.fromInterjeu && confirmedIds.has(linkId(rec.fromInterjeu))) {
-            doubleChanged = true;
-            const { fromInterjeu, ...rest } = rec;
-            return rest;
-          }
-          return rec;
-        });
-      });
-    }
+      return changed ? next : null;
+    };
+    const nextShiny = stripConfirmed(shinyCatchesData);
+    const nextDouble = stripConfirmed(doubleCatchesData);
 
     // Met à jour la référence pour la prochaine exécution : les liens confirmés ou supprimés
     // à l'instant ne doivent plus y figurer.
@@ -8751,15 +8783,18 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
         setAutoRemoved((prev) => [...prev, ...toRemove.map((m) => `${m.nomApres}${m.formeApres ? " · " + m.formeApres : ""} (${m.marque})`)]);
       }
     }
-    if (shinyChanged) { setShinyCatchesData(nextShiny); persistShinyCatches(nextShiny); }
-    if (doubleChanged) { setDoubleCatchesData(nextDouble); persistDoubleCatches(nextDouble); }
+    if (nextShiny) { setShinyCatchesData(nextShiny); persistShinyCatches(nextShiny); }
+    if (nextDouble) { setDoubleCatchesData(nextDouble); persistDoubleCatches(nextDouble); }
     // eslint-disable-next-line
   }, [shinyCatchesData, doubleCatchesData, items, ready, shinyCatchesReady, doubleCatchesReady]);
   useEffect(() => {
     if (!initialFilter) return;
+    // Arrivée depuis Progression : on repart de filtres vierges pour que la liste affichée
+    // corresponde exactement au nombre cliqué (sinon les filtres mémorisés de l'onglet s'ajoutent).
+    resetFilters();
     if (initialFilter.marque) setMarqueFilter(new Set([initialFilter.marque]));
     if (initialFilter.jeu) setJeuFilter(new Set([initialFilter.jeu]));
-    if (initialFilter.home) wantsHomeFilter.current = true;
+    if (initialFilter.home) setOuFilter(new Set([DEFAULT_LOCATION]));
     if (onConsumeFilter) onConsumeFilter();
     // eslint-disable-next-line
   }, [initialFilter]);
@@ -8804,25 +8839,8 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
     const discovered = catalog.map((r) => r.ou).filter(Boolean);
     return orderedList([DEFAULT_LOCATION, ...customLocations], discovered);
   }, [catalog, customLocations]);
-  // Décompte par emplacement ("Où"), en plus du total et du compteur "Home 1" déjà existants —
-  // n'affiche que les emplacements ayant au moins une entrée (demande explicite). Calculé ici,
-  // avant le retour anticipé "Chargement…", pour respecter les règles des Hooks React (un Hook
-  // ne doit jamais être appelé après un retour conditionnel, sous peine d'écran noir).
-  const locationCounts = useMemo(() => {
-    const counts = {};
-    catalog.forEach((r) => {
-      const loc = r.ou || "";
-      if (!loc) return;
-      counts[loc] = (counts[loc] || 0) + 1;
-    });
-    return counts;
-  }, [catalog]);
-  const otherLocationStats = useMemo(() => {
-    return ouOptions
-      .filter((loc) => !/^Home/i.test(loc))
-      .map((loc) => ({ loc, count: locationCounts[loc] || 0 }))
-      .filter((x) => x.count > 0);
-  }, [ouOptions, locationCounts]);
+  // Décompte par emplacement ("Où") hors Home 1 — avant le retour anticipé "Chargement…" (règles des Hooks).
+  const otherLocationStats = useMemo(() => otherLocationCounts(ouOptions, catalog.map((r) => r.ou)), [ouOptions, catalog]);
   const versOptions = useMemo(() => {
     const discovered = catalog.map((r) => r.vers).filter(Boolean);
     return orderedList([DEFAULT_LOCATION, ...customLocations], discovered);
@@ -8863,21 +8881,6 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
     NAT_ALL_FORMS.forEach((f) => { if (f.nom === nom && f.forme) set.add(f.forme); });
     return Array.from(set);
   };
-
-  // Ligne "Interjeu (Home 1)" du récap National : applique le filtre "Où = Home…" dès qu'une
-  // demande est en attente (wantsHomeFilter) et que les options sont connues. Dépend aussi de
-  // `initialFilter` (pas seulement `ouOptions`) pour se redéclencher à chaque nouvelle demande
-  // même si l'onglet reste monté en arrière-plan et que ouOptions ne change pas de référence.
-  useEffect(() => {
-    if (wantsHomeFilter.current && ouOptions.length) {
-      const homeSet = new Set(ouOptions.filter((o) => /^Home/i.test(o)));
-      if (homeSet.size) {
-        setOuFilter(homeSet);
-        wantsHomeFilter.current = false;
-      }
-    }
-    // eslint-disable-next-line
-  }, [ouOptions, initialFilter]);
 
   const filtered = useMemo(() => {
     const s = search.trim().toLowerCase();
@@ -8997,10 +9000,9 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
     updateCustom(r.idx, "sentInfo", { date: dateStr, mode: modeStr, marque: r.marque || "", target, details: detailsVal || [] });
   };
 
-  if (!ready || !items) return <div style={{ padding: 40, color: MUTED, fontFamily: "Inter, sans-serif" }}>Chargement…</div>;
+  if (!ready || !items) return <LoadingScreen />;
 
   const homeCount = catalog.filter((r) => r.ou === DEFAULT_LOCATION).length;
-  const home2Count = catalog.filter((r) => r.ou === "Home 2").length;
   // Nombre de boîtes contenant au moins un Pokémon (§ demande explicite) : pour Interjeu, ne
   // compter que les boîtes ayant au moins une entrée physiquement en Home 1.
   const boxesWithPokemonCount = (() => {
@@ -9012,18 +9014,14 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
 
   return (
     <div style={{ paddingBottom: 100 }}>
-      <div style={{
-        position: "sticky", top: 0, zIndex: 20, background: BG, paddingTop: 4, marginTop: -4,
-        display: "flex", alignItems: "center", gap: 20, marginBottom: 12, flexWrap: "wrap",
-        paddingBottom: 8, borderBottom: `1px solid ${LINE}`,
-      }}>
-        <StatBlock value={total} label="interjeu" color={INTERJEU} />
-        <StatBlock value={homeCount} label="Home 1" color={OK} />
-        {home2Count > 0 && <StatBlock value={home2Count} label="Home 2" color={ACCENT} />}
+      <div style={STICKY_STATS_HEADER_STYLE}>
+        <CollectionStatsTable
+          color={INTERJEU} noun="interjeu"
+          total={total} totalHome={homeCount}
+          shown={filtered.length} shownHome={filtered.filter((r) => r.ou === DEFAULT_LOCATION).length}
+        />
+        <LocationStatBlocks stats={otherLocationStats} />
         <StatBlock value={boxesWithPokemonCount} label="boîtes" color={TXT} />
-        {otherLocationStats.map(({ loc, count }) => (
-          <StatBlock key={loc} value={count} label={loc} color={TXT} />
-        ))}
       </div>
       {autoRemoved.length > 0 && (
         <div style={{
@@ -9045,7 +9043,7 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
         const lien = natInfoFor(r.nomApres, r.formeApres).lien;
         const hasInterjeuNav = filtered.length > 1;
         return (
-        <div {...(hasInterjeuNav ? interjeuSwipeHandlers : {})} style={FICHE_OVERLAY_STYLE}>
+        <div {...(hasInterjeuNav ? interjeuSwipeHandlers : {})} className="pkdx-fiche-overlay" style={FICHE_OVERLAY_STYLE}>
           <FloatingCardNav
             onPrev={() => goInterjeuNav(-1)}
             onNext={() => goInterjeuNav(1)}
@@ -9058,7 +9056,7 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
               </div>
             )}
           />
-          <div style={fichePanelStyle(`${INTERJEU}66`, 460)}>
+          <div className="pkdx-fiche-panel" style={fichePanelStyle(`${INTERJEU}66`)}>
             {/* Pas de badge Attrapé/Manquant ici (§ demande explicite du 2026-09-02) : une entrée
                 Interjeu est un transfert en cours (avant → après, deux artworks), pas un statut
                 de possession pour UN Pokémon — le bloc "Déjà attrapé ?" plus bas couvre déjà la
@@ -9328,7 +9326,7 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
       )}
 
       {viewMode === "list" && (
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(270px, 1fr))", gap: 8 }}>
+      <div style={LIST_GRID_STYLE}>
         {filtered.slice(0, limit).map((r) => (
           <div
             key={r.i}
@@ -9391,7 +9389,7 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                   {anyFilterActive && (
-                    <button onClick={resetFilters} style={tabInactive} title="Réinitialiser les filtres">↺ Réinitialiser</button>
+                    <ResetFiltersButton onClick={resetFilters} />
                   )}
                 </div>
                 <MultiSelectFilter
@@ -9561,7 +9559,7 @@ async function cascadeRename(kind, oldValue, newValue, marqueCtx) {
     const shiny = await readJSON("shiny_catches", {});
     let changed = false;
     Object.keys(shiny).forEach((k) => (shiny[k] || []).forEach((rec) => {
-      const current = rec.location || DEFAULT_LOCATION;
+      const current = catchLocation(rec);
       if (current === oldValue) { rec.location = newValue; changed = true; }
     }));
     if (changed) await writeJSON("shiny_catches", shiny);
@@ -10155,7 +10153,7 @@ function CatalogEntryModal({ draft, setDraft, isNew, onCancel, onSave, onDelete 
   const setGameNumber = (g, v) => setDraft({ ...draft, gameNumbers: { ...(draft.gameNumbers || {}), [g]: v } });
   const setJeuVideoNumber = (pairKey, v) => setDraft({ ...draft, jeuVideoNumbers: { ...(draft.jeuVideoNumbers || {}), [pairKey]: v } });
   return (
-    <div style={FICHE_OVERLAY_STYLE}>
+    <div className="pkdx-fiche-overlay" style={FICHE_OVERLAY_STYLE}>
       <FloatingCardNav
         hasPrev={false}
         hasNext={false}
@@ -10171,7 +10169,7 @@ function CatalogEntryModal({ draft, setDraft, isNew, onCancel, onSave, onDelete 
           </div>
         )}
       />
-      <div style={fichePanelStyle(LINE, 420)}>
+      <div className="pkdx-fiche-panel" style={fichePanelStyle(LINE)}>
         {isNew && (
           <div style={{ display: "flex", justifyContent: "center", alignItems: "center", marginBottom: 12 }}>
             <div style={{
@@ -10452,8 +10450,8 @@ function CatalogEntryModal({ draft, setDraft, isNew, onCancel, onSave, onDelete 
           </div>
         </div>
         {confirmDelete && (
-          <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 110, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }} onClick={() => setConfirmDelete(false)}>
-            <div style={{ background: PANEL2, border: `1px solid #E4572E66`, borderRadius: 20, padding: 18, maxWidth: 340, width: "100%" }} onClick={(e) => e.stopPropagation()}>
+          <div style={dialogOverlayStyle(110)} onClick={() => setConfirmDelete(false)}>
+            <div style={dialogPanelStyle(340, DANGER_BORDER)} onClick={(e) => e.stopPropagation()}>
               <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 14.5, color: TXT, marginBottom: 8 }}>
                 Supprimer {draft.nom}{draft.forme ? " (" + draft.forme + ")" : ""} ?
               </div>
@@ -10691,7 +10689,7 @@ function CatalogQuickEditButton({ nom, forme, allForms, label, corner, style, on
       >✎{!corner && label ? " Modifier" : ""}</button>
       {pickerOpen && (
         <div
-          style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}
+          style={dialogOverlayStyle()}
           onClick={() => setPickerOpen(false)}
         >
           <div
@@ -11420,7 +11418,7 @@ function SettingsView() {
 
   const locations = useMemo(() => {
     const discovered = [];
-    Object.values(shinyCatches).forEach((arr) => (arr || []).forEach((r) => discovered.push(r.location || DEFAULT_LOCATION)));
+    Object.values(shinyCatches).forEach((arr) => (arr || []).forEach((r) => discovered.push(catchLocation(r))));
     interjeu.forEach((it) => { if (it.ou) discovered.push(it.ou); if (it.vers) discovered.push(it.vers); });
     return orderedList([DEFAULT_LOCATION, ...customLocations], discovered);
   }, [customLocations, shinyCatches, interjeu]);
@@ -11590,10 +11588,10 @@ function SettingsView() {
     setNewJvGenLabel("");
   };
 
-  if (!ready) return <div style={{ padding: 40, color: MUTED, fontFamily: "Inter, sans-serif" }}>Chargement…</div>;
+  if (!ready) return <LoadingScreen />;
 
   return (
-    <div style={{ maxWidth: 640, margin: "0 auto" }}>
+    <div className="pkdx-settings" style={{ maxWidth: 640, margin: "0 auto" }}>
       <div style={{ fontFamily: "Inter, sans-serif", fontSize: 12, color: MUTED, marginBottom: 14 }}>
         Modifier une valeur ici la renomme automatiquement partout où elle est utilisée (Shiny, Double, Event, Interjeu, et les listes des filtres). Retirer une valeur ne supprime aucune donnée — si elle est encore utilisée quelque part, elle réapparaîtra dans la liste.
       </div>
@@ -12091,6 +12089,9 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
   // chaque nouvel envoi, pour fonctionner même si cet onglet reste monté en arrière-plan.
   useEffect(() => {
     if (!initialFilter) return;
+    // Arrivée depuis Progression : on repart de filtres vierges pour que la liste affichée
+    // corresponde exactement au nombre cliqué (sinon les filtres mémorisés de l'onglet s'ajoutent).
+    resetFilters();
     if (initialFilter.status) setFilter(initialFilter.status);
     if (initialFilter.region) setRegion(new Set([initialFilter.region]));
     if (initialFilter.marque) setJeuFilter(new Set([initialFilter.marque]));
@@ -12559,7 +12560,7 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
   );
 
   if (!ready) {
-    return <div style={{ padding: 40, color: MUTED, fontFamily: "Inter, sans-serif" }}>Chargement…</div>;
+    return <LoadingScreen />;
   }
 
   const allSelectedForms = selectedNom ? bySpecies.get(selectedNom) : null;
@@ -12578,26 +12579,22 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
 
   return (
     <div style={{ paddingBottom: 100 }}>
-      <div style={{
-        position: "sticky", top: 0, zIndex: 20, background: BG, paddingTop: 4, marginTop: -4,
-        display: "flex", alignItems: "flex-start", gap: 20, marginBottom: 12, flexWrap: "wrap",
-        paddingBottom: 8, borderBottom: `1px solid ${LINE}`,
-      }}>
+      <div style={STICKY_STATS_HEADER_STYLE}>
         <ProgressStatsTable
           left={{
             label: "Progression",
-            rings: [{ pct: pct(ownedForms, totalForms), size: 46, stroke: 5, color: ACCENT, onClick: onOpenProgress ? () => onOpenProgress() : undefined, caption: `${ownedForms}/${totalForms}` }],
+            rings: [{ pct: pct(ownedForms, totalForms), color: ACCENT, onClick: onOpenProgress ? () => onOpenProgress() : undefined, caption: `${ownedForms}/${totalForms}` }],
           }}
           right={{
             label: "Affiché",
-            rings: [{ pct: pct(filteredStats.matchedCount, filteredStats.matchedTotal), size: 46, stroke: 5, color: OK, caption: `${filteredStats.matchedCount}/${filteredStats.matchedTotal}` }],
+            rings: [{ pct: pct(filteredStats.matchedCount, filteredStats.matchedTotal), color: OK, caption: `${filteredStats.matchedCount}/${filteredStats.matchedTotal}` }],
           }}
         />
       </div>
 
       {shinyPrompt && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 110, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-          <div style={{ background: PANEL2, border: `1px solid ${GOLD}66`, borderRadius: 20, padding: 18, maxWidth: 380, width: "100%", maxHeight: "80vh", overflowY: "auto" }}>
+        <div style={dialogOverlayStyle(110)}>
+          <div style={{ ...dialogPanelStyle(380, `${GOLD}66`), maxHeight: "80vh", overflowY: "auto" }}>
             <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 14.5, color: TXT, marginBottom: 14 }}>
               Ajouter un shiny — {shinyPrompt.nom}{shinyPrompt.forme ? " · " + shinyPrompt.forme : ""}
             </div>
@@ -12638,7 +12635,7 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
         const evoRaw = currentForm ? DATA.evolutionMode[currentForm[1] + "|" + (currentForm[2] || "")] : null;
         const evoLabel = formatEvolution(evoRaw);
         return (
-        <div {...(hasNationalNav ? nationalSwipeHandlers : {})} style={FICHE_OVERLAY_STYLE}>
+        <div {...(hasNationalNav ? nationalSwipeHandlers : {})} className="pkdx-fiche-overlay" style={FICHE_OVERLAY_STYLE}>
           <FloatingCardNav
             onPrev={() => goNationalNav(-1)}
             onNext={() => goNationalNav(1)}
@@ -12661,8 +12658,8 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
               </div>
             )}
           />
-          <div style={{ position: "relative", maxWidth: 520, width: "100%" }}>
-            <div style={fichePanelStyle(LINE)}>
+          <div className="pkdx-fiche-wrap" style={{ position: "relative", maxWidth: FICHE_MAX_WIDTH, width: "100%" }}>
+            <div className="pkdx-fiche-panel" style={fichePanelStyle(LINE)}>
             <FicheArtworkBlock n={selectedForms[0][0]} caught={currentFormCaught}>
               <Sprite nom={selectedNom} forme={currentForm ? currentForm[2] : null} size={96} />
               {shinyForm && (
@@ -12854,7 +12851,7 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
       {mode === "forms" && (
         <div style={{
           display: "grid",
-          gridTemplateColumns: viewMode === "grid" ? `repeat(${effCols}, 1fr)` : "repeat(auto-fill, minmax(250px, 1fr))",
+          gridTemplateColumns: viewMode === "grid" ? `repeat(${effCols}, 1fr)` : LIST_GRID_COLUMNS,
           gap: 6,
         }}>
           {filteredForms.slice(0, limit).map((r, i) => {
@@ -12909,7 +12906,7 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
       {mode === "species" && (
         <div style={{
           display: "grid",
-          gridTemplateColumns: viewMode === "grid" ? `repeat(${effCols}, 1fr)` : "repeat(auto-fill, minmax(250px, 1fr))",
+          gridTemplateColumns: viewMode === "grid" ? `repeat(${effCols}, 1fr)` : LIST_GRID_COLUMNS,
           gap: 6,
         }}>
           {filteredSpecies.slice(0, limit).map((sp) => {
@@ -12991,7 +12988,7 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                   <StatusFilterPills value={filter} onChange={setFilter} />
                   {anyFilterActive && (
-                    <button onClick={resetFilters} style={tabInactive} title="Réinitialiser tous les filtres">↺</button>
+                    <ResetFiltersButton onClick={resetFilters} />
                   )}
                 </div>
                 <MultiSelectFilter label="Région" options={regions} selected={region} onChange={setRegion} width="100%" />
@@ -13212,7 +13209,7 @@ function ShinyDetailTable({ onOpen, onBack }) {
   };
 
   if (!ready) {
-    return <div style={{ padding: 40, color: MUTED, fontFamily: "Inter, sans-serif" }}>Chargement…</div>;
+    return <LoadingScreen />;
   }
 
   return (
@@ -13297,7 +13294,7 @@ function NationalDetailTable({ onOpenNational, onOpenShiny, onOpenEvent, onOpenD
     if (shinyCatchesLive) {
       Object.keys(shinyCatchesLive).forEach((key) => {
         const recs = shinyCatchesLive[key] || [];
-        if (recs.some((rec) => (rec.location || DEFAULT_LOCATION) === "Home 1")) s.add(key);
+        if (recs.some((rec) => isInHome1(rec))) s.add(key);
       });
     }
     return s;
@@ -13308,7 +13305,7 @@ function NationalDetailTable({ onOpenNational, onOpenShiny, onOpenEvent, onOpenD
       Object.keys(shinyCatchesLive).forEach((key) => {
         const recs = shinyCatchesLive[key] || [];
         const set = new Set();
-        recs.forEach((rec) => { if (rec.marque && (rec.location || DEFAULT_LOCATION) === "Home 1") set.add(rec.marque); });
+        recs.forEach((rec) => { if (rec.marque && isInHome1(rec)) set.add(rec.marque); });
         if (set.size) m[key] = set;
       });
     }
@@ -13369,7 +13366,7 @@ function NationalDetailTable({ onOpenNational, onOpenShiny, onOpenEvent, onOpenD
     if (doubleCatchesLive) {
       Object.keys(doubleCatchesLive).forEach((key) => {
         (doubleCatchesLive[key] || []).forEach((rec) => {
-          if (catchLocation(rec) !== DEFAULT_LOCATION) return; // pas encore réellement en Home, exclu du Total Home (§ demande explicite)
+          if (!isInHome1(rec)) return; // pas encore réellement en Home, exclu du Total Home (§ demande explicite)
           const isShinyRec = !!rec.shiny;
           if (wantShiny ? !isShinyRec : isShinyRec) return;
           sum++;
@@ -13464,7 +13461,7 @@ function NationalDetailTable({ onOpenNational, onOpenShiny, onOpenEvent, onOpenD
   };
 
   if (!ready) {
-    return <div style={{ padding: 40, color: MUTED, fontFamily: "Inter, sans-serif" }}>Chargement…</div>;
+    return <LoadingScreen />;
   }
 
   return (
@@ -13558,9 +13555,9 @@ function NationalDetailTable({ onOpenNational, onOpenShiny, onOpenEvent, onOpenD
                 <tr>
                   <td style={{ ...nameCellStyle, color: EVENTORANGE }}>Event</td>
                   <td style={{ ...cellStyle, cursor: "default", color: MUTED }}>—</td>
-                  <td style={cellStyle} onClick={() => onOpenEvent(null)} title="Nombre total d'events attrapés (colonnes affichées)">{sumNum(eventsStats.marques)}</td>
+                  <td style={cellStyle} onClick={() => onOpenEvent(null, undefined, undefined, undefined, "caught")} title="Nombre total d'events attrapés (colonnes affichées)">{sumNum(eventsStats.marques)}</td>
                   {visibleMarques.map((m) => (
-                    <td key={m} style={{ ...cellStyle, color: EVENTORANGE }} onClick={() => onOpenEvent(m)}>{eventsStats.marques[m]}</td>
+                    <td key={m} style={{ ...cellStyle, color: EVENTORANGE }} onClick={() => onOpenEvent(m, undefined, undefined, undefined, "caught")}>{eventsStats.marques[m]}</td>
                   ))}
                 </tr>
                 <tr>
@@ -13582,11 +13579,11 @@ function NationalDetailTable({ onOpenNational, onOpenShiny, onOpenEvent, onOpenD
                 <tr>
                   <td style={{ ...nameCellStyle, color: MUTED }}>Doublon (event)</td>
                   <td style={{ ...cellStyle, cursor: "default", color: MUTED }}>—</td>
-                  <td style={cellStyle} onClick={() => onOpenEvent(null, true)} title="Events déjà présents dans une boîte de jeu (National) — annulés pour ne pas les compter deux fois, clique pour ouvrir Event">
+                  <td style={cellStyle} onClick={() => onOpenEvent(null, true, undefined, undefined, "caught")} title="Events déjà présents dans une boîte de jeu (National) — annulés pour ne pas les compter deux fois, clique pour ouvrir Event">
                     {sumNum(eventsStats.marquesBoite) > 0 ? "-" + sumNum(eventsStats.marquesBoite) : 0}
                   </td>
                   {visibleMarques.map((m) => (
-                    <td key={m} style={{ ...cellStyle, color: MUTED }} onClick={() => onOpenEvent(m, true)}>
+                    <td key={m} style={{ ...cellStyle, color: MUTED }} onClick={() => onOpenEvent(m, true, undefined, undefined, "caught")}>
                       {eventsStats.marquesBoite[m] > 0 ? "-" + eventsStats.marquesBoite[m] : 0}
                     </td>
                   ))}
@@ -13613,7 +13610,7 @@ function NationalDetailTable({ onOpenNational, onOpenShiny, onOpenEvent, onOpenD
   );
 }
 
-function Overview({ setTab, openGame, openShiny, openNational, openEvent, openDouble, openInterjeu, initialTable, onConsumeTable }) {
+function Overview({ openGame, openShiny, openNational, openEvent, openDouble, openInterjeu, initialTable, onConsumeTable }) {
   const [selectedGame, setSelectedGame] = useState(null);
   const [showShinyDetail, setShowShinyDetail] = useState(false);
   const [showNationalDetail, setShowNationalDetail] = useState(false);
@@ -13683,7 +13680,7 @@ function Overview({ setTab, openGame, openShiny, openNational, openEvent, openDo
     let shinyForMarque = 0;
     if (shinyCatchesLive) {
       Object.values(shinyCatchesLive).forEach((arr) => {
-        (arr || []).forEach((rec) => { if (rec.marque === g && (rec.location || DEFAULT_LOCATION) === "Home 1") shinyForMarque++; });
+        (arr || []).forEach((rec) => { if (rec.marque === g && isInHome1(rec)) shinyForMarque++; });
       });
     }
     let eventForMarque = 0, eventForMarqueBoite = 0;
@@ -13708,7 +13705,7 @@ function Overview({ setTab, openGame, openShiny, openNational, openEvent, openDo
   // doc §7bis), doublons inclus (un même Pokémon capturé shiny sur plusieurs marques compte une
   // fois par marque) — distinct de shinyCaught qui ne compte qu'une fois par forme (progression).
   const shinyHomeCaptures = shinyCatalogLists.reduce(
-    (sum, arr) => sum + arr.filter((rec) => catchLocation(rec) === DEFAULT_LOCATION).length,
+    (sum, arr) => sum + arr.filter((rec) => isInHome1(rec)).length,
     0
   );
   const nationalTotal = DATA.nat.length;
@@ -13716,7 +13713,7 @@ function Overview({ setTab, openGame, openShiny, openNational, openEvent, openDo
   const doubleTotal = useMemo(() => {
     if (!doubleCatchesLive) return 0;
     let sum = 0;
-    Object.values(doubleCatchesLive).forEach((arr) => { sum += (arr || []).filter((rec) => catchLocation(rec) === DEFAULT_LOCATION).length; });
+    Object.values(doubleCatchesLive).forEach((arr) => { sum += (arr || []).filter((rec) => isInHome1(rec)).length; });
     return sum;
   }, [doubleCatchesLive]);
   const eventTotal = useMemo(() => (eventsLive || []).filter((e) => e.attrape).length, [eventsLive]);
@@ -13728,7 +13725,7 @@ function Overview({ setTab, openGame, openShiny, openNational, openEvent, openDo
     if (alphaCaughtLive) Object.values(alphaCaughtLive).forEach((v) => { if (v) sum++; });
     if (shinyCatchesLive) {
       Object.values(shinyCatchesLive).forEach((arr) => {
-        (arr || []).forEach((rec) => { if (rec.alpha && (rec.location || DEFAULT_LOCATION) === "Home 1") sum++; });
+        (arr || []).forEach((rec) => { if (rec.alpha && isInHome1(rec)) sum++; });
       });
     }
     if (eventsLive) eventsLive.forEach((e) => { if (e.attrape && (e.marque === "LA" || e.marque === "LZA")) sum++; });
@@ -13740,7 +13737,7 @@ function Overview({ setTab, openGame, openShiny, openNational, openEvent, openDo
     (natLiveRows || []).forEach((r) => { if (isGmaxForme(r[2]) && r[5]) sum++; });
     if (shinyCatchesLive) {
       Object.values(shinyCatchesLive).forEach((arr) => {
-        (arr || []).forEach((rec) => { if (rec.gmax && (rec.location || DEFAULT_LOCATION) === "Home 1") sum++; });
+        (arr || []).forEach((rec) => { if (rec.gmax && isInHome1(rec)) sum++; });
       });
     }
     if (eventsLive) eventsLive.forEach((e) => { if (e.attrape && e.gmax) sum++; });
@@ -13789,10 +13786,10 @@ function Overview({ setTab, openGame, openShiny, openNational, openEvent, openDo
     // sur un nombre, qui ouvre l'onglet avec le filtre Emplacement = Home 1 — les deux chiffres
     // doivent rester alignés).
     if (shinyCatchesLive) {
-      Object.values(shinyCatchesLive).forEach((arr) => (arr || []).forEach((rec) => { if ((rec.location || DEFAULT_LOCATION) === DEFAULT_LOCATION) bump(rec.jeu, rec.marque, "shiny"); }));
+      Object.values(shinyCatchesLive).forEach((arr) => (arr || []).forEach((rec) => { if (isInHome1(rec)) bump(rec.jeu, rec.marque, "shiny"); }));
     }
     if (doubleCatchesLive) {
-      Object.values(doubleCatchesLive).forEach((arr) => (arr || []).forEach((rec) => { if (catchLocation(rec) === DEFAULT_LOCATION) bump(rec.jeu, rec.marque, "double"); }));
+      Object.values(doubleCatchesLive).forEach((arr) => (arr || []).forEach((rec) => { if (isInHome1(rec)) bump(rec.jeu, rec.marque, "double"); }));
     }
     // Event : uniquement les entrées marquées "DO personnel" (§ nouveau) — un event recensé mais
     // jamais reçu/joué n'a pas de Jeu - DO personnel à faire remonter ici. Celles "Déjà dans une
@@ -13845,7 +13842,7 @@ function Overview({ setTab, openGame, openShiny, openNational, openEvent, openDo
     if (GAME_ORDER.includes(tabKey)) openGame(tabKey, undefined, undefined, doValue);
     else if (tabKey === "shiny") openShiny(undefined, undefined, undefined, doValue);
     else if (tabKey === "double") openDouble(undefined, doValue);
-    else if (tabKey === "event") openEvent(undefined, undefined, doValue);
+    else if (tabKey === "event") openEvent(undefined, false, doValue);
     else if (tabKey === "interjeu") openInterjeu(undefined, doValue);
   };
   // Total Home : même calcul exact que la ligne "Total Home" du tableau récap du détail
@@ -13863,7 +13860,7 @@ function Overview({ setTab, openGame, openShiny, openNational, openEvent, openDo
       const seen = new Set();
       (arr || []).forEach((rec) => {
         if (!rec.marque || !GAME_ORDER.includes(rec.marque)) return;
-        if ((rec.location || DEFAULT_LOCATION) !== "Home 1") return;
+        if (!isInHome1(rec)) return;
         seen.add(rec.marque);
       });
       sum += seen.size;
@@ -13935,10 +13932,7 @@ function Overview({ setTab, openGame, openShiny, openNational, openEvent, openDo
 
   return (
     <div>
-      <div style={{
-        position: "sticky", top: 0, zIndex: 20, background: BG, paddingTop: 4, marginTop: -4,
-        paddingBottom: 8, marginBottom: 2, borderBottom: `1px solid ${LINE}`,
-      }}>
+      <div style={{ ...STICKY_STATS_HEADER_STYLE, display: "block", marginBottom: 2 }}>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
           <button onClick={() => setShowNationalDetail(true)} style={{ ...overviewCard, gap: 8, padding: "10px 14px", minHeight: 44 }}>
             <Ring value={pct(nationalCaught, nationalTotal)} size={36} stroke={4} />
@@ -13995,15 +13989,15 @@ function Overview({ setTab, openGame, openShiny, openNational, openEvent, openDo
         ))}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(90px, 1fr))", gap: 8, marginTop: 10 }}>
-        <button onClick={() => setTab("double")} style={overviewGridCell}>
+        <button onClick={() => openDouble()} style={overviewGridCell}>
           <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 13, color: LIGHTRED }}>Double</div>
           <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: TXT }}>{doubleTotal}</div>
         </button>
-        <button onClick={() => setTab("event")} style={overviewGridCell}>
+        <button onClick={() => openEvent(undefined, undefined, undefined, undefined, "caught")} style={overviewGridCell}>
           <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 13, color: EVENTORANGE }}>Event</div>
           <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: TXT }}>{eventTotal}</div>
         </button>
-        <button onClick={() => setTab("interjeu")} style={overviewGridCell}>
+        <button onClick={() => openInterjeu()} style={overviewGridCell}>
           <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 13, color: INTERJEU }}>Interjeu</div>
           <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: TXT }}>{interjeuHomeTotal}</div>
         </button>
@@ -14066,11 +14060,11 @@ function Overview({ setTab, openGame, openShiny, openNational, openEvent, openDo
       )}
       {doBreakdownFor && (
         <div
-          style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}
+          style={dialogOverlayStyle()}
           onClick={() => setDoBreakdownFor(null)}
         >
           <div
-            style={{ background: PANEL2, border: `1px solid ${LINE}`, borderRadius: 20, padding: 18, maxWidth: 340, width: "100%" }}
+            style={dialogPanelStyle(340)}
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10, marginBottom: 4 }}>
@@ -15557,8 +15551,8 @@ function ExcelExportModal({ selected, setSelected, onCancel, onConfirm }) {
     setSelected(next);
   };
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-      <div style={{ background: PANEL2, border: `1px solid ${LINE}`, borderRadius: 20, padding: 18, maxWidth: 380, width: "100%", maxHeight: "80vh", display: "flex", flexDirection: "column" }}>
+    <div style={dialogOverlayStyle()}>
+      <div style={{ ...dialogPanelStyle(380), maxHeight: "80vh", display: "flex", flexDirection: "column" }}>
         <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 14.5, color: TXT, marginBottom: 4 }}>
           Exporter en Excel
         </div>
@@ -15589,8 +15583,8 @@ function ExcelExportModal({ selected, setSelected, onCancel, onConfirm }) {
 // Modale demandant le mode d'import (ajout vs remplacement) une fois le fichier Excel lu.
 function ExcelImportModal({ sheetNames, onCancel, onChoose }) {
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-      <div style={{ background: PANEL2, border: `1px solid ${LINE}`, borderRadius: 20, padding: 18, maxWidth: 380, width: "100%" }}>
+    <div style={dialogOverlayStyle()}>
+      <div style={dialogPanelStyle(380)}>
         <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 14.5, color: TXT, marginBottom: 8 }}>
           Importer le fichier Excel
         </div>
@@ -15621,17 +15615,17 @@ const HELP_CONTENT = {
     title: "% — Progression",
     body: [
       "Vue d'ensemble de ta collection : un cercle de progression par onglet jeu, plus les totaux National et Shiny.",
-      "Cliquer sur un cercle ou une carte ouvre directement le tableau détaillé correspondant, ou t'amène sur l'onglet concerné avec un filtre région/statut déjà appliqué.",
+      "Cliquer sur un cercle ou une carte ouvre directement le tableau détaillé correspondant, ou t'amène sur l'onglet concerné avec uniquement le filtre correspondant au nombre cliqué (les autres filtres de l'onglet sont remis à zéro).",
+      "Sur ordinateur, les fiches s'ouvrent dans un panneau à droite : la liste reste visible et les flèches ←/→ du clavier passent d'une fiche à l'autre.",
       "Les blocs Alpha, Gmax et \"Jeu - DO\" résument respectivement les captures Alpha (LA/LZA), les formes Dynamax, et l'origine déclarée par Pokémon.",
     ],
   },
   national: {
     title: "National",
     body: [
-      "Catalogue complet des Pokémon (toutes formes), indépendant des onglets jeu : une case à cocher par jeu directement dans la page de détail d'un Pokémon.",
-      "Vue Liste (badges Alpha/Shiny) ou Grille (numéro + nom + forme uniquement).",
-      "Filtres : Région, Jeu (limité aux jeux où au moins un Pokémon est déjà attrapé, + \"Sans jeu\"), Taille (= Alpha), Dynamax (= Gmax, basé sur le nom de la forme).",
-      "Bouton cyclique ⟳ : Tous → Attrapés → Manquants. Bouton ↺ : réinitialise les filtres de l'onglet.",
+      "Catalogue complet des Pokémon (toutes formes), indépendant des onglets jeu : dans la fiche d'un Pokémon, un bloc par marque pour cocher la capture (Home, Home + Jeu ou Jeu).",
+      "Vue Liste (badges Alpha/Shiny) ou Grille (colonnes ajustables via \"Par ligne\"). Menu Vue : statut calculé sur Home seul ou Home + Jeu.",
+      "Filtres : Statut, Région, Jeu (disponibilité), Taille (Alpha), Dynamax (Gmax / Non Gmax / Gmax gène), Méga, Pokédex Home, Shiny. \"↺ Réinitialiser\" remet tous les filtres à zéro.",
     ],
   },
   shiny: {
@@ -15647,9 +15641,10 @@ const HELP_CONTENT = {
   double: {
     title: "Double",
     body: [
-      "Suivi des doublons non-shiny et des exemplaires \"pas encore en Home\" (jeu d'origine renseigné dans Emplacement) — structurellement proche de Shiny.",
+      "Suivi des doublons et des exemplaires \"pas encore en Home\" (jeu d'origine renseigné dans Emplacement) — structurellement proche de Shiny.",
+      "En-tête : Progression (tout le journal) et Affiché (après filtres), avec la part rangée en Home 1, puis les brillants et les autres emplacements.",
       "Méthode, Détail et le filtre Jeu ne s'affichent que si la capture est cochée Shiny — un doublon non-shiny n'a pas ce niveau de détail.",
-      "Filtres : Shiny, Marque, Méthode, Détail, Lieu.",
+      "Filtres : Shiny, Marque, Méthode, Détail, Emplacement, Jeu - DO.",
     ],
   },
   event: {
@@ -15657,6 +15652,7 @@ const HELP_CONTENT = {
     body: [
       "Catalogue des Pokémon distribués par événement, entièrement éditable (ajout, renommage, suppression comme les autres listes).",
       "En vue Liste, cocher une ligne bascule directement son statut Attrapé — pas besoin d'ouvrir la page de détail.",
+      "Filtres : Statut, Shiny, Marque, Taille, Dynamax, Dans une boîte de jeu, DO personnel, Jeu - DO.",
     ],
   },
   interjeu: {
@@ -15672,22 +15668,18 @@ const HELP_CONTENT = {
     body: [
       "Pokédex complet du jeu sélectionné, avec ses propres formes réellement disponibles dans ce jeu.",
       "Vues Liste, Boîte (rangement par groupe de boîte configurable dans Paramètres) et Grille (colonnes ajustables via \"Par ligne\").",
-      "Icône Pokédex de la barre du bas (marques avec des vues Jeu configurées) : bascule entre Home (uniquement ce que tu as sur Pokémon Home), Home + jeu (agrège Home et tes vues jeu — coche violette si obtenu uniquement en jeu, badge x/max = nombre de vues où ce Pokémon est coché) et une vue par jeu précis (ex. Saphir Alpha). Chaque vue jeu précis a sa propre liste de Pokémon, son propre numéro et son propre groupe de boîte, éditables depuis la fiche de capture — le ⚙️ du menu Mode permet de créer/modifier/supprimer des vues (préréglages de paires/triples proposés, ou choix personnalisé).",
-      "Fiche de capture : pilules \"Disponible dans\" pour indiquer dans quel(s) jeu(x) de la marque (et sur Home) ce Pokémon existe réellement — un Pokémon attrapable en jeu mais non transférable sur Home peut ainsi apparaître en Home + jeu et dans sa vue jeu, sans jamais apparaître dans la vue Home seule.",
-      "Filtres : Région, et Taille (Alpha) pour les onglets LA/LZA uniquement.",
-      "Bouton cyclique ⟳ : Tous → Attrapés → Manquants. Bouton ↺ : réinitialise les filtres de l'onglet.",
+      "Menu Mode (marques avec des vues Jeu configurées) : Home (uniquement ce que tu as sur Pokémon Home), Home + jeu (coche violette si obtenu uniquement en jeu) et une vue par jeu précis, avec sa propre liste, ses numéros et ses boîtes. ⚙️ \"Vues Jeu\" pour les créer et régler leurs boîtes.",
+      "Fiche de capture : pilules \"Disponible dans\" pour indiquer dans quel(s) jeu(x) de la marque (et sur Home) ce Pokémon existe réellement.",
+      "Filtres : Statut, Région, Groupe de boîte, Jeu - DO, Disponibilité (marques à vues), Taille (LA/LZA), Dynamax (marques à formes Gmax), Sorti (Go).",
+      "Marque Go : le menu Mode propose aussi Go 1 (Pokédex, Shiny, Méga, Gmax, Chanceux, Parfait, Purifié, Obscur, XXS, XXL — cocher une forme ou un statut coche l'espèce en Pokédex forme unique) et Go 2 (une case par espèce, avec exclusions).",
     ],
   },
-  go1: {
-    title: "Jeu — Go 1",
+  home2: {
+    title: "Home 2",
     body: [
-      "Suivi des Pokémon dans les jeux vidéo (par opposition à Home), non relié à l'onglet %. Premier jeu disponible : Go 1.",
-      "Icône Pokédex de la barre du bas : choisir le mode — Pokédex, Shiny, Chanceux, Parfait, Purifié, Obscur, XXS, XXL.",
-      "Pokédex et Shiny se consultent \"Toutes formes\" (une case par forme) ou \"Forme unique\" (une case par espèce) — bascule dans le menu Affichage, avec Liste/Grille.",
-      "Chanceux/Parfait/Purifié/Obscur/XXS/XXL : toujours en forme unique (le Pokédex Go ne distingue pas les formes régionales pour ces statuts).",
-      "Attraper n'importe quelle forme (Pokédex ou Shiny) ou cocher n'importe lequel de ces 6 statuts marque automatiquement l'espèce comme attrapée en Pokédex forme unique.",
-      "Cliquer sur un Pokémon (hors case à cocher) ouvre sa fiche : 4 lignes de 2 cases — Pokédex/Shiny, Chanceux/Parfait, Purifié/Obscur, XXS/XXL — toutes au niveau espèce.",
-      "Vue Grille : regroupée par région et 4 par ligne par défaut, réglable dans Affichage.",
+      "Complétion d'un second stockage Pokémon Home : exactement les formes cochées \"Pokédex Home\" dans le Catalogue.",
+      "Mode Par forme ou Par Pokémon, vue Liste ou Grille, filtres Statut et Région.",
+      "\"Familles manquantes\" copie les numéros des familles incomplètes (avec le suffixe de recherche choisi) pour les retrouver dans Pokémon Home.",
     ],
   },
   settings: {
@@ -15707,12 +15699,12 @@ function HelpModal({ tab, onClose }) {
   const content = HELP_CONTENT[key] || HELP_CONTENT.overview;
   return (
     <div
-      style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}
+      style={dialogOverlayStyle()}
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        style={{ background: PANEL2, border: `1px solid ${LINE}`, borderRadius: 20, padding: 18, maxWidth: 420, width: "100%", maxHeight: "78vh", overflowY: "auto" }}
+        style={{ ...dialogPanelStyle(420), maxHeight: "78vh", overflowY: "auto" }}
       >
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10 }}>
           <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 15, color: ACCENT }}>{content.title}</div>
@@ -16022,7 +16014,7 @@ function Go1SpeciesModal({ nat, nom, forme, onClose, onChanged, navIndex, navTot
   };
 
   return (
-    <div {...(hasNav ? swipeHandlers : {})} style={FICHE_OVERLAY_STYLE}>
+    <div {...(hasNav ? swipeHandlers : {})} className="pkdx-fiche-overlay" style={FICHE_OVERLAY_STYLE}>
       <FloatingCardNav
         onPrev={onNavPrev}
         onNext={onNavNext}
@@ -16035,7 +16027,7 @@ function Go1SpeciesModal({ nat, nom, forme, onClose, onChanged, navIndex, navTot
           </div>
         )}
       />
-      <div style={fichePanelStyle(LIGHTBLUE + "66", 420)}>
+      <div className="pkdx-fiche-panel" style={fichePanelStyle(LIGHTBLUE + "66")}>
         <FicheArtworkBlock n={nat}>
           <Sprite nom={nom} forme={forme} size={96} />
         </FicheArtworkBlock>
@@ -16296,19 +16288,15 @@ function missingFamiliesSummary(info) {
 // En-tête collant Progression/Affiché commun à Home 2 et Go 2.
 function ChecklistProgressHeader({ caughtCount, total, shownCaught, shownTotal }) {
   return (
-    <div style={{
-      position: "sticky", top: 0, zIndex: 20, background: BG, paddingTop: 4, marginTop: -4,
-      display: "flex", alignItems: "flex-start", gap: 20, marginBottom: 12, flexWrap: "wrap",
-      paddingBottom: 8, borderBottom: `1px solid ${LINE}`,
-    }}>
+    <div style={STICKY_STATS_HEADER_STYLE}>
       <ProgressStatsTable
         left={{
           label: "Progression",
-          rings: [{ pct: pct(caughtCount, total), size: 46, stroke: 5, color: LIGHTBLUE, caption: `${caughtCount}/${total}` }],
+          rings: [{ pct: pct(caughtCount, total), color: LIGHTBLUE, caption: `${caughtCount}/${total}` }],
         }}
         right={{
           label: "Affiché",
-          rings: [{ pct: pct(shownCaught, shownTotal), size: 46, stroke: 5, color: OK, caption: `${shownTotal}` }],
+          rings: [{ pct: pct(shownCaught, shownTotal), color: OK, caption: `${shownCaught}/${shownTotal}` }],
         }}
       />
     </div>
@@ -16340,7 +16328,7 @@ function ChecklistBody({ items, viewMode, cols, isCaught, onToggle, onOpen, open
   }
   if (viewMode !== "list") return null;
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: 8 }}>
+    <div style={LIST_GRID_STYLE}>
       {items.map((f) => {
         const c = isCaught(f);
         return (
@@ -16515,18 +16503,15 @@ function Go1View({ filterCache, mode, modeMenuItem, autoOpenKey }) {
   const parfaitCopier = useFamilyNumbersCopy("parfait_search_suffix", parfaitFamilyInfo.numbers);
 
   if (!currentDict) {
-    return <div style={{ padding: 40, color: MUTED, fontFamily: "Inter, sans-serif" }}>Chargement…</div>;
+    return <LoadingScreen />;
   }
 
   return (
     <div style={{ paddingBottom: 100 }}>
-      <div style={{
-        position: "sticky", top: 0, zIndex: 20, background: BG, paddingTop: 4, marginTop: -4,
-        marginBottom: 12, paddingBottom: 8, borderBottom: `1px solid ${LINE}`,
-      }}>
+      <div style={STICKY_STATS_HEADER_STYLE}>
         <ProgressStatsTable
-          left={{ label: modeDef.label + (isFormsMode ? (subView === "forms" ? " (toutes formes)" : " (forme unique)") : ""), rings: [{ pct: pct(caughtCount, totalCount), size: 46, stroke: 5, color: modeDef.color, caption: `${caughtCount}/${totalCount}` }] }}
-          right={{ label: "Affiché", rings: [{ pct: pct(shownCaught, items.length), size: 46, stroke: 5, color: OK, caption: `${shownCaught}/${items.length}` }] }}
+          left={{ label: modeDef.label + (isFormsMode ? (subView === "forms" ? " (toutes formes)" : " (forme unique)") : ""), rings: [{ pct: pct(caughtCount, totalCount), color: modeDef.color, caption: `${caughtCount}/${totalCount}` }] }}
+          right={{ label: "Affiché", rings: [{ pct: pct(shownCaught, items.length), color: OK, caption: `${shownCaught}/${items.length}` }] }}
         />
       </div>
 
@@ -16607,7 +16592,7 @@ function Go1View({ filterCache, mode, modeMenuItem, autoOpenKey }) {
                 <StatusFilterPills value={statusFilter} onChange={setStatusFilter} />
                 <MultiSelectFilter label="Région" options={regions} selected={region} onChange={setRegion} />
                 <MultiSelectFilter label="Sorti" options={[["oui", "Oui"], ["non", "Non"]]} selected={sortiFilter} onChange={setSortiFilter} />
-                <button onClick={resetFilters} style={{ ...btnGhost, width: "100%" }}>Réinitialiser</button>
+                {anyFilterActive && <ResetFiltersButton onClick={resetFilters} />}
               </div>
             ),
           },
@@ -16785,8 +16770,7 @@ function JeuMultiSourceModal({ nom, forme, marque, currentGroup, options, curren
     || numero !== (currentNumber != null && currentNumber !== "" ? String(currentNumber) : "")
     || !setsEqual(checked, initialCheckedRef.current);
   return (
-    <div {...(hasNav ? swipeHandlers : {})} style={FICHE_OVERLAY_STYLE}>
-      <style>{`.pkdx-numero-input::placeholder { color: ${TXT}; opacity: 1; }`}</style>
+    <div {...(hasNav ? swipeHandlers : {})} className="pkdx-fiche-overlay" style={FICHE_OVERLAY_STYLE}>
       {(() => {
         // Modifier (crayon) / bascule Attrapé (§ demande explicite — reflète/modifie le même
         // état local `home` que la pilule "Home" de la section "Attrapé dans" plus bas, écrit à
@@ -16816,7 +16800,7 @@ function JeuMultiSourceModal({ nom, forme, marque, currentGroup, options, curren
           />
         );
       })()}
-      <div style={fichePanelStyle(LINE, 420)}>
+      <div className="pkdx-fiche-panel" style={fichePanelStyle(LINE)}>
         <FicheArtworkBlock
           editableNumero
           numeroValue={numero}
@@ -16938,7 +16922,7 @@ function useHome2() {
   };
 }
 
-function Home2View({ initialFilter, onConsumeFilter, filterCache }) {
+function Home2View({ filterCache }) {
   const { caught, ready, toggle, uncheckMany } = useHome2();
   const [mode, setMode] = useCachedState(filterCache, "home2", "mode", "forme"); // "forme" | "espece"
   const [viewMode, setViewMode] = useCachedState(filterCache, "home2", "viewMode", "list");
@@ -16946,15 +16930,6 @@ function Home2View({ initialFilter, onConsumeFilter, filterCache }) {
   const [filter, setFilter] = useCachedState(filterCache, "home2", "filter", "all"); // "all" | "caught" | "missing"
   const [region, setRegion] = useCachedState(filterCache, "home2", "region", null); // null = toutes, ou Set de régions cochées
   const anyFilterActive = filter !== "all" || region !== null;
-
-  // Filtre reçu depuis l'onglet Progression (même patron que les autres onglets).
-  useEffect(() => {
-    if (!initialFilter) return;
-    if (initialFilter.status) setFilter(initialFilter.status);
-    if (initialFilter.region) setRegion(new Set([initialFilter.region]));
-    if (onConsumeFilter) onConsumeFilter();
-    // eslint-disable-next-line
-  }, [initialFilter]);
 
   const [gridCols, setGridCols] = useCachedState(filterCache, "home2", "gridCols", 3); // 3 par ligne par défaut (§ demande explicite)
   const windowWidth = useWindowWidth();
@@ -17052,7 +17027,7 @@ function Home2View({ initialFilter, onConsumeFilter, filterCache }) {
 
   const resetFilters = () => { setFilter("all"); setRegion(null); };
 
-  if (!ready) return <div style={{ padding: 40, color: MUTED, fontFamily: "Inter, sans-serif" }}>Chargement…</div>;
+  if (!ready) return <LoadingScreen />;
 
   const filteredCaughtCount = filtered.filter((f) => isCaught(f)).length;
 
@@ -17092,7 +17067,7 @@ function Home2View({ initialFilter, onConsumeFilter, filterCache }) {
             render: () => (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {anyFilterActive && (
-                  <button onClick={resetFilters} style={{ ...tabInactive, alignSelf: "flex-start" }} title="Réinitialiser les filtres">↺ Réinitialiser</button>
+                  <ResetFiltersButton onClick={resetFilters} />
                 )}
                 <StatusFilterPills value={filter} onChange={setFilter} />
                 <MultiSelectFilter label="Région" options={regions} selected={region} onChange={setRegion} width="100%" />
@@ -17175,8 +17150,8 @@ function useGo2() {
 // de Go 2 qui est déjà par espèce).
 function Go2ExcludeModal({ nom, forme, nat, excluded, onSetExcluded, onClose }) {
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }} onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} style={{ background: PANEL2, border: `1px solid ${LINE}`, borderRadius: 20, padding: 18, maxWidth: 360, width: "100%" }}>
+    <div style={dialogOverlayStyle()} onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} style={dialogPanelStyle(360)}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
           <Sprite nom={nom} forme={forme} size={44} />
           <div style={{ minWidth: 0 }}>
@@ -17228,8 +17203,8 @@ function Go2ExclusionsManager({ excluded, onSetExcluded, onClose }) {
     return speciesRepresentatives().filter((f) => !excluded[f.nom] && String(f.nom).toLowerCase().includes(s)).slice(0, 8);
   }, [search, excluded]);
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }} onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} style={{ background: PANEL2, border: `1px solid ${LINE}`, borderRadius: 20, padding: 18, maxWidth: 420, width: "100%", maxHeight: "80vh", display: "flex", flexDirection: "column" }}>
+    <div style={dialogOverlayStyle()} onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} style={{ ...dialogPanelStyle(420), maxHeight: "80vh", display: "flex", flexDirection: "column" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
           <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 15, color: TXT }}>Gérer les exclusions</div>
           <button onClick={onClose} style={{ marginLeft: "auto", background: "transparent", border: "none", color: MUTED, fontSize: 18, cursor: "pointer", flexShrink: 0 }}>✕</button>
@@ -17341,7 +17316,7 @@ function Go2View({ filterCache, modeMenuItem, autoOpenKey }) {
 
   const resetFilters = () => { setFilter("all"); setRegion(null); };
 
-  if (!ready) return <div style={{ padding: 40, color: MUTED, fontFamily: "Inter, sans-serif" }}>Chargement…</div>;
+  if (!ready) return <LoadingScreen />;
 
   const filteredCaughtCount = filtered.filter((f) => isCaught(f)).length;
 
@@ -17400,7 +17375,7 @@ function Go2View({ filterCache, modeMenuItem, autoOpenKey }) {
             render: () => (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {anyFilterActive && (
-                  <button onClick={resetFilters} style={{ ...tabInactive, alignSelf: "flex-start" }} title="Réinitialiser les filtres">↺ Réinitialiser</button>
+                  <ResetFiltersButton onClick={resetFilters} />
                 )}
                 <StatusFilterPills value={filter} onChange={setFilter} />
                 <MultiSelectFilter label="Région" options={regions} selected={region} onChange={setRegion} width="100%" />
@@ -17426,6 +17401,43 @@ function Go2View({ filterCache, modeMenuItem, autoOpenKey }) {
   );
 }
 
+// Styles globaux de l'app. Les composants sont stylés en ligne ; seules les règles qui dépendent
+// d'une media query vivent ici, via des classes pkdx-* (avec !important pour primer sur le style
+// en ligne). Sur téléphone, rien ne change : tout le bloc "grand écran" est sous media query.
+//  - ≥ 1100 px : les fiches détail (pkdx-fiche-overlay/-panel/-wrap) deviennent un panneau
+//    latéral droit pleine hauteur — la liste reste visible à gauche, ←/→ passent d'une fiche à
+//    l'autre ; la barre du bas de la fiche (FloatingCardNav) se range dans ce panneau ;
+//    Paramètres s'affiche sur deux colonnes.
+//  - ≥ 1400 px : la page s'élargit (plus de colonnes en vue Liste).
+const DESKTOP_MIN_WIDTH = 1100;
+const FICHE_DRAWER_WIDTH = 560;
+const APP_GLOBAL_CSS = `
+  @media print {
+    .no-print { display: none !important; }
+    body, #root { background: white !important; }
+  }
+  .pkdx-numero-input::placeholder { color: ${TXT}; opacity: 1; }
+  @media (min-width: ${DESKTOP_MIN_WIDTH}px) {
+    .pkdx-fiche-overlay { justify-content: flex-end !important; align-items: stretch !important; padding: 0 !important; background: rgba(0,0,0,0.35) !important; }
+    .pkdx-fiche-wrap { max-width: ${FICHE_DRAWER_WIDTH}px !important; width: ${FICHE_DRAWER_WIDTH}px !important; height: 100vh; }
+    .pkdx-fiche-panel {
+      max-width: ${FICHE_DRAWER_WIDTH}px !important; width: ${FICHE_DRAWER_WIDTH}px !important;
+      height: 100vh; max-height: none !important; border-radius: 0 !important;
+      border-width: 0 0 0 1px !important; padding: 24px 28px 100px !important;
+      box-shadow: -16px 0 40px rgba(0,0,0,0.35);
+    }
+    .pkdx-fiche-wrap > .pkdx-fiche-panel { width: 100% !important; }
+    .pkdx-cardnav-prev { left: auto !important; right: ${FICHE_DRAWER_WIDTH - 62}px !important; bottom: 24px !important; }
+    .pkdx-cardnav-next { right: 16px !important; bottom: 24px !important; }
+    .pkdx-cardnav-center { left: auto !important; width: ${FICHE_DRAWER_WIDTH}px; bottom: 24px !important; }
+    .pkdx-settings { max-width: 1180px !important; display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; align-items: start; }
+    .pkdx-settings > :first-child { grid-column: 1 / -1; }
+  }
+  @media (min-width: 1400px) {
+    .pkdx-main { max-width: 1480px !important; padding-left: 32px !important; padding-right: 32px !important; }
+  }
+`;
+
 function App() {
   const [tab, setTab] = useState("overview");
   const [ioMsg, setIoMsg] = useState("");
@@ -17434,7 +17446,6 @@ function App() {
   const [pendingFilter, setPendingFilter] = useState(null); // { region, status } transmis depuis l'onglet Progression vers un onglet jeu
   const [pendingShinyFilter, setPendingShinyFilter] = useState(null); // { region, status, marque } transmis depuis l'onglet Progression vers l'onglet Shiny
   const [pendingNationalFilter, setPendingNationalFilter] = useState(null); // { region, status, marque } transmis vers l'onglet National
-  const [pendingHome2Filter, setPendingHome2Filter] = useState(null); // { region, status } transmis vers l'onglet Home 2
   const [pendingEventFilter, setPendingEventFilter] = useState(null); // { marque, boite } transmis vers l'onglet Event depuis Progression
   const [pendingDoubleFilter, setPendingDoubleFilter] = useState(null); // { marque } transmis vers l'onglet Double depuis Progression
   const [pendingInterjeuFilter, setPendingInterjeuFilter] = useState(null); // { marque, home } transmis vers l'onglet Interjeu depuis Progression
@@ -17515,15 +17526,15 @@ function App() {
     setTab("event");
   };
 
-  // Ouvre l'onglet Double avec un filtre marque et/ou Jeu - DO prérempli (le second depuis le
-  // popup de répartition du bloc Jeu - DO de Progression, avec emplacement Home 1 implicite).
+  // Ouvre l'onglet Double avec un filtre marque et/ou Jeu - DO prérempli, toujours sur
+  // l'emplacement Home 1 : tous les compteurs Double de Progression ne comptent que Home 1.
   const openDouble = (marque, jeu) => {
-    setPendingDoubleFilter({ marque, jeu, home: !!jeu });
+    setPendingDoubleFilter({ marque, jeu, home: true });
     setTab("double");
   };
 
-  // Ouvre l'onglet Interjeu avec un filtre marque prérempli, et "Où = Home…" (la ligne
-  // "Interjeu (Home 1)" du récap ne concerne que les entrées actuellement dans Home).
+  // Ouvre l'onglet Interjeu avec un filtre marque prérempli, et "Où = Home 1" (strict) : tous
+  // les compteurs Interjeu de Progression ne comptent que les entrées actuellement en Home 1.
   const openInterjeu = (marque, jeu) => {
     setPendingInterjeuFilter({ marque, jeu, home: true });
     setTab("interjeu");
@@ -17690,12 +17701,7 @@ function App() {
 
   return (
     <div style={{ minHeight: "100vh", background: BG, color: TXT }}>
-      <style>{`
-        @media print {
-          .no-print { display: none !important; }
-          body, #root { background: white !important; }
-        }
-      `}</style>
+      <style>{APP_GLOBAL_CSS}</style>
       <div className="no-print" style={{ borderBottom: `1px solid ${LINE}`, background: PANEL, padding: "14px 20px" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -17782,8 +17788,8 @@ function App() {
       {showHelp && <HelpModal tab={tab} onClose={() => setShowHelp(false)} />}
 
       {showResetConfirm && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-          <div style={{ background: PANEL2, border: `1px solid #E4572E66`, borderRadius: 20, padding: 18, maxWidth: 360, width: "100%" }}>
+        <div style={dialogOverlayStyle()}>
+          <div style={dialogPanelStyle(360, DANGER_BORDER)}>
             <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 14.5, color: TXT, marginBottom: 8 }}>
               Réinitialiser toutes les données ?
             </div>
@@ -17815,10 +17821,9 @@ function App() {
         <button onClick={() => setTab("home2")} style={pillStyle(tab === "home2", LIGHTBLUE)}>Home 2</button>
       </div>
 
-      <div style={{ padding: "20px 20px 110px", maxWidth: 1100, margin: "0 auto" }}>
+      <div className="pkdx-main" style={{ padding: "20px 20px 110px", maxWidth: 1100, margin: "0 auto" }}>
         {tab === "overview" && (
           <Overview
-            setTab={setTab}
             openGame={openGame}
             openShiny={openShiny}
             openNational={openNational}
@@ -17838,11 +17843,7 @@ function App() {
           />
         )}
         {tab === "home2" && (
-          <Home2View
-            filterCache={filterCache}
-            initialFilter={pendingHome2Filter}
-            onConsumeFilter={() => setPendingHome2Filter(null)}
-          />
+          <Home2View filterCache={filterCache} />
         )}
         {GAME_ORDER.includes(tab) && (
           <GameView

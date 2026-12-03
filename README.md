@@ -122,13 +122,15 @@ Marquage **manuel uniquement** : `DATA.formTags["nom|forme"] = { mega, gmax, gma
 
 **Barre d'onglets** (bas d'écran, centrée) : **%** · **National** · **Shiny** · **Home** (menu des jeux `GAME_ORDER`) · **Autre** (menu Double/Event/Interjeu) · **Home 2**. Les deux menus déroulants sont un seul composant, `TabGroupNavSelect` (portail, applique le choix au premier appui). En-tête : ⓘ aide contextuelle (`HelpModal`), ⚙️ Paramètres, ⋮ menu Excel/sauvegarde (§8, §10).
 
-- **% (Progression)** : `Overview`, tableau de bord + navigation croisée. Un clic sur un jeu/Shiny/National ouvre un tableau région × statut. **Bloc Jeu - DO** : clic sur un total → popup de répartition par onglet ; clic sur un nombre → onglet filtré sur ce Jeu-DO (`openGame/openShiny/openDouble/openEvent/openInterjeu(…, jeu)`). Les events "Déjà dans une boîte de jeu" (`e.boite`) sont exclus du total. Ligne **DO Event** : events capturés, hors boîte, sans DO personnel.
+- **% (Progression)** : `Overview`, tableau de bord + navigation croisée. **Règle** : un clic sur un nombre ouvre l'onglet avec **exactement** le filtre correspondant à ce nombre — l'onglet cible appelle d'abord `resetFilters()` (les filtres mémorisés ne s'ajoutent pas), puis applique le filtre reçu. Les compteurs Double et Interjeu ne comptent que Home 1 → `openDouble`/`openInterjeu` posent toujours Emplacement/Où = Home 1 (strict) ; les compteurs Event ne comptent que les attrapés → statut "Attrapé" ; le Jeu - DO Event exclut les events "dans une boîte de jeu" → filtre Boîte = Non. Les cartes Double/Event/Interjeu de % suivent la même règle. Un clic sur un jeu/Shiny/National ouvre un tableau région × statut. **Bloc Jeu - DO** : clic sur un total → popup de répartition par onglet ; clic sur un nombre → onglet filtré sur ce Jeu-DO (`openGame/openShiny/openDouble/openEvent/openInterjeu(…, jeu)`). Les events "Déjà dans une boîte de jeu" (`e.boite`) sont exclus du total. Ligne **DO Event** : events capturés, hors boîte, sans DO personnel.
 - **National** : Liste/Grille ; filtres Région, Jeu (disponibilité), Taille, Dynamax, Méga, Pokédex Home, Shiny. Sélecteur global **Home / Home + Jeu** (`catchMode`). Fiche détail : §5.7.
 - **Shiny** : journal de captures (doublons légitimes), vues Liste (sous-modes Home/Forme) / Boîte (30 cases) / Grille. Fiche : navigation Précédent/Suivant entre captures d'un même Pokémon (clic uniquement), pilules Détail 2 par ligne. Compteurs : la colonne "Progression" (formes, captures, en Home 1) et la carte Shiny de l'onglet % ne comptent que les formes du catalogue Shiny (`shinyCatalogRecordLists`), comme "Affiché" — sans filtre, les deux colonnes concordent toujours. Les captures hors catalogue (ex. Méga via le pseudo-jeu "Forme") restent stockées et visibles dans National.
-- **Double** : même patron que Shiny, une ligne par capture.
+- **Double** : même patron que Shiny, une ligne par capture. En-tête `CollectionStatsTable` (comme Interjeu) : Progression (journal entier) et Affiché (après filtres), anneau = part en Home 1, 3e ligne brillants ; puis un compteur par autre emplacement (`otherLocationCounts`/`LocationStatBlocks`) et boîtes.
 - **Event** : catalogue éditable, champs DO personnel + Jeu - DO (restreint par marque, visible si DO personnel). Filtres DO personnel et Jeu - DO.
-- **Interjeu** : transferts Home ↔ jeu, lien bidirectionnel avec Shiny/Double (`fromInterjeu`). Badge "Home 2" dans l'en-tête si des entrées y sont.
-- **Badges "boîtes"** : Home/vues jeu/Shiny comptent toutes les boîtes (même vides) ; Interjeu/Double/Event seulement celles qui ont du contenu en Home 1.
+- **Interjeu** : transferts Home ↔ jeu, lien bidirectionnel avec Shiny/Double (`fromInterjeu`). En-tête `CollectionStatsTable` + un compteur par emplacement autre que Home 1 (Home 2 en couleur d'accent).
+- **Badges "boîtes"** : Home/vues jeu/Shiny comptent toutes les boîtes (même vides) ; Interjeu/Double/Event seulement celles qui ont du contenu en Home 1 (choix volontaire, à conserver).
+- **En-têtes collants** (`STICKY_STATS_HEADER_STYLE`) : colonne **Progression** (indépendante des filtres) et colonne **Affiché** (après filtres). **Affiché = toujours "attrapés / affichés"**, anneau = attrapés parmi les affichés (Event, vues précises, Home 2, Go 1/2 compris). Anneaux `ProgressStatsTable` en taille unique (46 px).
+- **Menus Filtres** : bouton unique `ResetFiltersButton` ("↺ Réinitialiser", visible seulement si un filtre est actif). Filtres et cases du menu Vue (groupe, nom de boîte, Jeu - DO, filtre Groupe de boîte) mémorisés par onglet via `useCachedState`.
 - **Onglets jeu** (`GameView`) : Liste/Boîte/Grille ; filtres Statut, Région, Groupe de boîte, Jeu - DO, **Taille** (LA/LZA seulement), **Dynamax** (si la marque contient des formes Gmax/Non Gmax ou taguées Gmax gène : `hasGmaxForms`/`hasGmaxGeneForms`). Marque Go : filtre **Sorti**. Menu Vue : cases "Afficher le groupe / le nom de boîte / le Jeu - DO", et "Afficher les Shiny / Event" de la marque (entrées absentes de la marque, en fin de liste). Marques avec vues configurées : §5.2.
 - **Paramètres** (`SettingsView`) : listes éditables en glisser-déposer (Marque, Méthode, Détail, Emplacement, Jeu par marque, Groupe de boîte), disponibilité Méthode/Détail par marque, Jeu vidéo, Catalogue, Synchronisation Google Drive (`DriveSyncSection`, §10).
 
@@ -197,7 +199,7 @@ Variante par **espèce** : `speciesRepresentatives()` (forme au plus petit numé
 
 Concerne National, Shiny, Double, Event, Interjeu, `BoxGroupModal`, `JeuMultiSourceModal` (et `CatalogEntryModal` pour la barre du bas).
 
-- **Fenêtre** : `FICHE_OVERLAY_STYLE` (fond assombri, `zIndex: 100`, alignée en **haut** d'écran, marge basse 150 px au-dessus des flèches) + `fichePanelStyle(borderColor, maxWidth)` (`maxHeight: 75vh`, scroll interne).
+- **Fenêtre** : `FICHE_OVERLAY_STYLE` (fond assombri, `zIndex: 100`, alignée en **haut** d'écran, marge basse 150 px au-dessus des flèches) + `fichePanelStyle(borderColor)` (largeur unique `FICHE_MAX_WIDTH` = 480 px, `maxHeight: 75vh`, scroll interne). Classes obligatoires : `pkdx-fiche-overlay` sur le fond, `pkdx-fiche-panel` sur le panneau (`pkdx-fiche-wrap` sur un éventuel conteneur intermédiaire, ex. National) — elles portent la mise en page grand écran (§5.9).
 - **En-tête** : `FicheArtworkBlock` (artwork 96 px, numéro en haut à gauche, badge Attrapé/Manquant en bas à droite via `caught`/`onToggleCaught` — `<span>` si lecture seule), `FicheNameRow` (nom + pilule Poképédia, slot `extra`), `FicheFormeEvoRow` (forme + Évolution). Interjeu affiche "avant → après".
 - **Badge Attrapé** : cliquable sur Event, `BoxGroupModal`, `JeuMultiSourceModal` ; lecture seule sur National (statut agrégé) et Shiny ; absent de Double et Interjeu (pas de statut binaire non ambigu — comportement à confirmer).
 - **Barre du bas** : `FloatingCardNav` toujours monté (`zIndex: 105`), flèches ‹ › affichées seulement si une navigation existe, slot `center` : **Modifier** (`CatalogQuickEditButton`) → **+ Capture** (Shiny) ou **bascule Attrapé** (Event, `BoxGroupModal`, `JeuMultiSourceModal` ; vert `✓` / jaune `+`) → **Fermer** (×) → **Enregistrer** (`SaveButton`, fond `ACCENT` si modifications non enregistrées, `disabled` prioritaire). Boutons ronds `GLASS_ROUND_BTN`.
@@ -218,11 +220,27 @@ Concerne National, Shiny, Double, Event, Interjeu, `BoxGroupModal`, `JeuMultiSou
 
 Exception : le bouton ✦ du pseudo-jeu **"Forme"** n'ouvre pas la fenêtre — il ajoute directement `addShinyForGame(nom, forme, { marque: "Forme" })` (date, méthode, emplacement… sans objet) ; un second clic le retire (`removeShinyForGame`). La fenêtre reste réservée aux vraies marques.
 
+### 5.9 Mise en page grand écran (ordinateur)
+
+Les composants sont stylés en ligne ; tout ce qui dépend de la largeur d'écran vit dans **`APP_GLOBAL_CSS`** (injecté par `App`, avec les règles d'impression et le placeholder `.pkdx-numero-input`), via des classes `pkdx-*` et `!important`. Sur téléphone, rien ne change : toutes les règles sont sous media query.
+
+- **≥ 1100 px** (`DESKTOP_MIN_WIDTH`) : les fiches détail deviennent un **panneau latéral droit** pleine hauteur (`FICHE_DRAWER_WIDTH` = 560 px), fond moins sombre : la liste reste visible à gauche, ←/→ passent d'une fiche à l'autre. La barre `FloatingCardNav` (classes `pkdx-cardnav-prev/-next/-center`) se range en bas du panneau. Paramètres (`pkdx-settings`) passe sur deux colonnes.
+- **≥ 1400 px** : conteneur principal (`pkdx-main`) élargi à 1480 px → plus de colonnes en vue Liste (`LIST_GRID_STYLE`, cartes ≥ 260 px, commun à tous les onglets).
+- Nouvelle fiche : réutiliser `FICHE_OVERLAY_STYLE`/`fichePanelStyle` **avec** les classes ci-dessus ; nouvel élément fixe en bas d'une fiche : passer par `FloatingCardNav`.
+
 ## 6. Composants & helpers partagés (à réutiliser, ne pas redupliquer)
 
 | Besoin | Élément partagé |
 |---|---|
 | Lecture/écriture JSON | `readJSON`, `writeJSON` |
+| Capture en Home 1 (Shiny/Double) | `isInHome1(rec)` (= `catchLocation(rec) === DEFAULT_LOCATION`) — jamais de comparaison recopiée |
+| En-tête collant Progression/Affiché | `STICKY_STATS_HEADER_STYLE`, `ProgressStatsTable`, `StatBlock` ; journaux sans catalogue : `CollectionStatsTable` |
+| Compteurs par emplacement | `otherLocationCounts(options, locs)` + `LocationStatBlocks` |
+| Écran "Chargement…" | `LoadingScreen` |
+| Vue Liste (grille de cartes) | `LIST_GRID_STYLE` / `LIST_GRID_COLUMNS` |
+| Fenêtre de dialogue simple | `dialogOverlayStyle(zIndex, dim)`, `dialogPanelStyle(maxWidth, borderColor)`, `DANGER_BORDER` |
+| Bouton Réinitialiser des filtres | `ResetFiltersButton` |
+| Règles dépendant de la largeur d'écran | `APP_GLOBAL_CSS` (§5.9) |
 | Compteurs Shiny (formes du catalogue seulement) | `shinyCatalogRecordLists(catches)` → listes de captures des clés présentes dans `DATA.shinyCatalog` |
 | Tri par numéro national | `natSortValue(n)` (texte → chiffres, sans chiffre → 999999) |
 | Une ligne par espèce | `speciesRepresentatives(forms = NAT_ALL_FORMS)` |
@@ -235,7 +253,7 @@ Exception : le bouton ✦ du pseudo-jeu **"Forme"** n'ouvre pas la fenêtre — 
 | Pilule sélectionnable | `TogglePill` |
 | Sélecteur d'onglet groupé | `TabGroupNavSelect`, style `pillStyle(active, color)` |
 | Colonnes de grille | `GridColsStepper`, `effectiveGridCols` |
-| Fiche modale | `FICHE_OVERLAY_STYLE`, `fichePanelStyle`, `FicheArtworkBlock`, `FicheNameRow`, `FicheFormeEvoRow`, `FloatingCardNav`, `SaveButton`, `GLASS_ROUND_BTN`, `useCardSwipeNav`, `useLockBodyScroll` |
+| Fiche modale | `FICHE_OVERLAY_STYLE`, `fichePanelStyle`, `FICHE_MAX_WIDTH`, `FicheArtworkBlock`, `FicheNameRow`, `FicheFormeEvoRow`, `FloatingCardNav`, `SaveButton`, `GLASS_ROUND_BTN`, `useCardSwipeNav`, `useLockBodyScroll` |
 | Barre flottante | `FloatingActionBar` (menus `{ key, title, icon, active, render }`, `autoOpenKey`), `ViewToggle`, `StatusFilterPills`, `MultiSelectFilter`, `Picker`, `MultiPicker` |
 | Filtres mémorisés par onglet | `useCachedState(filterCache, bucket, champ, défaut)` |
 | Listes utilisateur | `useCustomLists`, `orderedList(custom, découvertes)` |
@@ -251,7 +269,8 @@ Exception : le bouton ✦ du pseudo-jeu **"Forme"** n'ouvre pas la fenêtre — 
 - **React** : tous les hooks avant le premier `return` conditionnel (sinon écran noir). Composants toujours au niveau module (un composant défini dans un render se remonte à chaque frappe → perte de focus).
 - **Validation** : `ts.transpileModule` ne détecte ni un `const` redéclaré ni un `ReferenceError` — toujours valider aussi avec `@babel/standalone` en runtime `"classic"` (§10).
 - **Codes de jeu** (`IàV, VI, Alola, GB, LG, Go, DEPS, Galar, LA, Paldea, LZA, GBA, VV`) = clés de stockage (`caught_<code>`, `DATA.games`…) — ne jamais les renommer sans migration.
-- **Trois notions "Home" distinctes** : (1) appartenance à la marque (`DATA.games[marque]`, `patchMarqueMembership`) ; (2) `DATA.homeDex` = pilule "Pokédex Home" (National, Home 2) ; (3) emplacement physique "Home 1"/"Home 2" (`ou`/`catchLocation`) — comparer en égalité **stricte** avec `DEFAULT_LOCATION`/"Home 2", jamais `/^Home/i`.
+- **Trois notions "Home" distinctes** : (1) appartenance à la marque (`DATA.games[marque]`, `patchMarqueMembership`) ; (2) `DATA.homeDex` = pilule "Pokédex Home" (National, Home 2) ; (3) emplacement physique "Home 1"/"Home 2" (`ou`/`catchLocation`) — comparer en égalité **stricte** avec `DEFAULT_LOCATION`/"Home 2" (`isInHome1` pour Shiny/Double), jamais `/^Home/i` ni le littéral `"Home 1"`.
+- **Compteur cliquable = liste filtrée identique** : tout nombre de % qui ouvre un onglet doit transmettre exactement les critères de son calcul (voir §5, Progression).
 - **`extendedRows`** : entrées "jeu seulement" toujours **en fin** ; `effective`/`flags`/`persist` restent positionnels sur `rows`.
 - **Alpha** : capacité = colonnes `Alpha_LA`/`Alpha_LZA` (`== 1` strict) ; affichage limité au signe **α**. Marquage par capture `alpha_caught` (clé `marque|nom|forme`), **partagé** entre Home et les vues précises de la marque : `GameView` expose `alphaStateFor(nom, forme)` (`{ show, active }`) et `toggleAlphaFor(nom, forme, markCaught)` — Alpha implique attrapé dans la vue appelante (flag Home, ou `game_tab_sources` en vue précise). Pastille Liste/Grille : composant unique `AlphaToggle` (`variant="grid"` = compacte) ; en vue Boîte, `BoxCell` (`showAlphaToggle`). Aucun marquage Gmax par capture dans les onglets jeu (seulement le filtre Dynamax).
 - **Pseudo-jeu "Forme"** : formes absentes de tout jeu listé (Méga…), cochées manuellement. Leur shiny (✦, ajout direct sans fenêtre) est hors catalogue Shiny : visible dans National, jamais compté dans l'onglet Shiny ni la carte Shiny de %.
@@ -338,8 +357,9 @@ Après une récupération, le hash local de référence est recalculé à la syn
 2. Extraire le bloc `<script type="text/babel" data-presets="react">` et le valider avec **`ts.transpileModule`** (JSX React) **et** **`Babel.transform(code, { presets: [["react", { runtime: "classic" }]] })`**. Le bloc `window.DATA` n'a pas besoin de validation Babel ; s'il est modifié, vérifier qu'il reste un JSON strictement valide.
 3. Zone touchée : supprimer le code rendu inutile, réutiliser les éléments de §6.
 4. Mettre à jour `APP_VERSION` (`année.mois.jour.heure.minute`, heure réelle, 24 h) et, si l'app shell change, `CACHE_VERSION` de `sw.js`.
-5. Livrer le fichier complet nommé `index.html`, plus `sw.js` et/ou `google-apps-script.gs` s'ils ont changé. Le dépôt GitHub est mis à jour par l'utilisateur lui-même (pas de push).
-6. Ne modifier cette documentation que sur demande explicite.
+5. Livrer le fichier complet nommé `index.html`, plus `sw.js` et/ou `google-apps-script.gs` s'ils ont changé. Le dépôt GitHub n'est mis à jour directement (commit sur `main`) que sur demande explicite ; sinon l'utilisateur dépose lui-même les fichiers.
+6. Vérifier le rendu téléphone **et** grand écran (§5.9) quand une modification touche la mise en page.
+7. Ne modifier cette documentation que sur demande explicite.
 
 ## 11. PWA — installabilité & hors-ligne
 
