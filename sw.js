@@ -2,8 +2,13 @@
 // CACHE_VERSION à synchroniser avec APP_VERSION à chaque livraison qui touche l'app shell
 // (index.html, manifest.json, icônes, ou la liste des CDN ci-dessous) : changer cette chaîne
 // suffit à invalider l'ancien cache au prochain chargement (voir "activate" plus bas).
-const CACHE_VERSION = "2026.12.02.21.06";
+const CACHE_VERSION = "2026.12.02.21.30";
 const CACHE_NAME = `pokedex-shell-${CACHE_VERSION}`;
+// Images Pokémon (artworks et sprites PokeAPI) : cache séparé, NON versionné — il survit aux
+// nouvelles versions de l'app (les images ne changent jamais) et rend les images disponibles hors
+// ligne une fois vues une première fois.
+const IMAGE_CACHE = "pokedex-images-v1";
+const IMAGE_HOSTS = ["raw.githubusercontent.com"];
 
 // Ressources nécessaires au tout premier rendu de l'app, mises en cache dès l'installation du
 // service worker. Chemins relatifs (jamais de "/" en tête) : le site est servi depuis un
@@ -32,7 +37,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((names) => Promise.all(names.filter((n) => n !== CACHE_NAME).map((n) => caches.delete(n))))
+      .then((names) => Promise.all(names.filter((n) => n !== CACHE_NAME && n !== IMAGE_CACHE).map((n) => caches.delete(n))))
       .then(() => self.clients.claim())
   );
 });
@@ -47,6 +52,24 @@ const NEVER_CACHE_HOSTS = ["script.google.com", "script.googleusercontent.com", 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || NEVER_CACHE_HOSTS.includes(url.hostname)) return;
+
+  // Images : cache d'abord, réseau sinon. Requête refaite en mode CORS (le dépôt de sprites
+  // l'autorise) pour stocker une vraie réponse plutôt qu'une réponse opaque — une réponse opaque
+  // est comptée ~7 Mo dans le quota du navigateur. Une image absente (404) n'est pas mise en cache :
+  // l'<img> échoue et passe au candidat suivant (spriteCandidates), comme avant.
+  if (IMAGE_HOSTS.includes(url.hostname)) {
+    event.respondWith(
+      caches.open(IMAGE_CACHE).then((cache) =>
+        cache.match(url.href).then((cached) => cached || fetch(url.href, { mode: "cors" })
+          .then((response) => {
+            if (response.ok) cache.put(url.href, response.clone());
+            return response;
+          })
+          .catch(() => Response.error()))
+      )
+    );
+    return;
+  }
 
   // Cache d'abord (réponse immédiate si connue), puis revalidation réseau en arrière-plan pour
   // garder le cache à jour ; hors-ligne, la promesse réseau échoue et on retombe sur le cache.

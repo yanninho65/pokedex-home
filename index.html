@@ -31,7 +31,10 @@
       return { key, value: raw, shared: !!shared };
     },
     set: async (key, value, shared) => {
+      const prev = localStorage.getItem("pkdx_" + key);
       localStorage.setItem("pkdx_" + key, value);
+      // Historique des modifications (recordHistory, bloc "Dernières modifications" de %).
+      if (window.storage.onChange) { try { window.storage.onChange(key, prev, value); } catch (e) {} }
       // Signale l'écriture à la synchronisation Google Drive (driveOnLocalChange), qui ne réagit
       // qu'aux clés sauvegardées (ALL_KEYS) et programme un envoi différé.
       window.dispatchEvent(new CustomEvent("pkdx-local-change", { detail: key }));
@@ -139,6 +142,11 @@ DEFAULT_JEU_VIEWS.VV = [{ key: "vents_vagues", label: "Vents/Vagues", jeuKeys: [
 // d'après les données structurelles du Pokédex de ce jeu (DATA.games[marque]).
 // Ne bloque jamais une saisie : sert uniquement à afficher un avertissement (des cas particuliers
 // existent, ex. transfert HOME + Gmax sur un jeu qui n'a normalement pas cette forme).
+// Texte sans accents (clés de jeu vidéo, acronymes, recherche globale).
+function stripAccents(str) {
+  return String(str || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
 function isFormeAvailableInGame(nom, forme, marque) {
   if (!marque) return true;
   const rows = DATA.games && DATA.games[marque];
@@ -532,7 +540,7 @@ function driveStart() {
 const ACCENT = "#E4572E";
 // Numéro de version du fichier HTML — format année.mois.jour.heure(24h).minute, correspondant
 // au moment de génération de ce fichier. Affiché uniquement dans Paramètres, à côté du titre.
-const APP_VERSION = "2026.12.02.21.06";
+const APP_VERSION = "2026.12.02.21.30";
 const GOLD = "#FFEB3B";
 const OK = "#4CAF83";
 const INFO = "#4A9DE0";
@@ -542,12 +550,45 @@ const LIGHTBLUE = "#90CAF9";
 const PURPLE = "#B39DDB";
 const EVENTORANGE = "#FF8C1A";
 const INTERJEU = PURPLE;
-const BG = "#121A24";
-const PANEL = "#1B2733";
-const PANEL2 = "#223140";
-const LINE = "#2E3F4F";
-const TXT = "#EDEFF2";
-const MUTED = "#8CA0B3";
+// Couleurs neutres = variables CSS (thème sombre/clair, voir UI_THEMES et APP_GLOBAL_CSS) : à
+// n'utiliser que là où une valeur CSS est attendue (style, bordure, SVG via style) — jamais en
+// concaténation hexadécimale (`${X}66`), réservée aux couleurs d'accent fixes ci-dessous.
+const BG = "var(--pkdx-bg)";
+const PANEL = "var(--pkdx-panel)";
+const PANEL2 = "var(--pkdx-panel2)";
+const LINE = "var(--pkdx-line)";
+const TXT = "var(--pkdx-txt)";
+const MUTED = "var(--pkdx-muted)";
+// Texte posé sur un fond d'accent (or, vert…) : reste foncé quel que soit le thème.
+const INK = "#121A24";
+const UI_THEMES = {
+  dark: { bg: "#121A24", panel: "#1B2733", panel2: "#223140", line: "#2E3F4F", txt: "#EDEFF2", muted: "#8CA0B3" },
+  light: { bg: "#EEF1F5", panel: "#F8FAFC", panel2: "#FFFFFF", line: "#D3DBE3", txt: "#17212B", muted: "#5D6F80" },
+};
+const themeVarsCss = (t) => Object.keys(t).map((k) => `--pkdx-${k}: ${t[k]};`).join(" ");
+
+// Préférences d'affichage propres à l'appareil (localStorage brut pkdx_ui_prefs, jamais
+// exportées ni synchronisées — un téléphone et un PC peuvent avoir des réglages différents) :
+// thème "dark" | "light" | "auto" (suit le système) et taille du texte (zoom de toute l'app).
+const UI_PREFS_KEY = "pkdx_ui_prefs";
+const UI_TEXT_SCALES = [[0.9, "90 %"], [1, "100 %"], [1.15, "115 %"], [1.3, "130 %"]];
+function readUiPrefs() {
+  try { return { theme: "dark", textScale: 1, ...(JSON.parse(localStorage.getItem(UI_PREFS_KEY)) || {}) }; }
+  catch (e) { return { theme: "dark", textScale: 1 }; }
+}
+function applyUiPrefs(prefs) {
+  const root = document.documentElement;
+  root.dataset.theme = prefs.theme;
+  root.style.setProperty("--pkdx-zoom", String(prefs.textScale || 1));
+  const light = prefs.theme === "light" || (prefs.theme === "auto" && window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", (light ? UI_THEMES.light : UI_THEMES.dark).bg);
+}
+function saveUiPrefs(prefs) {
+  try { localStorage.setItem(UI_PREFS_KEY, JSON.stringify(prefs)); } catch (e) {}
+  applyUiPrefs(prefs);
+}
+applyUiPrefs(readUiPrefs());
 // Constantes "verre" (style Liquid Glass / One UI 8.5) — surfaces translucides à flou,
 // utilisées pour la barre d'onglets flottante, la barre d'action flottante et le bouton retour.
 const GLASS_BG = "rgba(27,39,51,0.72)";
@@ -585,6 +626,49 @@ function SaveButton({ dirty, onClick, disabled }) {
       }}
     >✓</button>
   );
+}
+
+// Boutons ronds de la barre du bas des fiches (FloatingCardNav) : Fermer et bascule Attrapé.
+// Les attributs data-fiche-* servent aux raccourcis clavier globaux (Échap / Espace, voir
+// useGlobalShortcuts) — toujours passer par ces composants pour qu'ils restent actifs.
+function FicheCloseButton({ onClick }) {
+  return <button data-fiche-close onClick={onClick} title="Fermer (Échap)" style={{ ...GLASS_ROUND_BTN, fontSize: 20 }}>×</button>;
+}
+function FicheCaughtToggle({ caught, onClick }) {
+  return (
+    <button
+      data-fiche-toggle
+      onClick={onClick}
+      title={caught ? "Attrapé — clique pour décocher (Espace)" : "Marquer comme attrapé (Espace)"}
+      style={{ ...GLASS_ROUND_BTN, background: caught ? OK : GOLD, color: INK, border: "none", fontSize: 20, fontWeight: 800 }}
+    >{caught ? "✓" : "+"}</button>
+  );
+}
+
+// Disposition grand écran (fiches en panneau latéral, voir APP_GLOBAL_CSS).
+function isDesktopLayout() {
+  return typeof window !== "undefined" && window.innerWidth >= DESKTOP_MIN_WIDTH;
+}
+// Position de la liste autour d'une fiche : mémorisée à la PREMIÈRE ouverture (pas à chaque
+// navigation ←/→, qui aurait sinon enregistré 0 et ramené la liste en haut à la fermeture),
+// remontée en haut sur téléphone, restaurée à la fermeture. Sur grand écran, la liste reste à
+// sa place (la carte ouverte est surlignée et ramenée dans la vue par FloatingCardNav).
+function useFicheScroll() {
+  const saved = useRef(null);
+  const onOpen = () => {
+    if (saved.current === null) saved.current = window.scrollY;
+    if (!isDesktopLayout()) window.scrollTo(0, 0);
+  };
+  const onClose = () => {
+    const y = saved.current;
+    saved.current = null;
+    if (y !== null && !isDesktopLayout()) requestAnimationFrame(() => window.scrollTo(0, y));
+  };
+  return { onOpen, onClose };
+}
+// Classe de la carte dont la fiche est ouverte (surlignage, et repère du défilement automatique).
+function openCardClass(isOpen) {
+  return isOpen ? "pkdx-card-open" : undefined;
 }
 
 // Fenêtres de dialogue simples (confirmations, choix, listes) : fond assombri centré + panneau.
@@ -921,7 +1005,7 @@ function defaultJeuVideoGroupAcronym(keys) {
   return (keys || []).map((k) => {
     const def = JEU_VIDEO_DEFS.find((d) => d.key === k);
     if (!def) return "";
-    return def.label.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    return stripAccents(def.label)
       .split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0].toUpperCase()).join("");
   }).join("");
 }
@@ -2276,18 +2360,18 @@ function Ring({ value, size = 54, stroke = 6, color = ACCENT, subLabel, displayT
       onClick={onClick}
       role={onClick ? "button" : undefined}
     >
-      <circle cx={size/2} cy={size/2} r={r} fill="none" stroke={LINE} strokeWidth={stroke} />
+      <circle cx={size/2} cy={size/2} r={r} fill="none" style={{ stroke: LINE }} strokeWidth={stroke} />
       <circle
         cx={size/2} cy={size/2} r={r} fill="none" stroke={color} strokeWidth={stroke}
         strokeDasharray={c} strokeDashoffset={off} strokeLinecap="round"
         transform={`rotate(-90 ${size/2} ${size/2})`}
         style={{ transition: "stroke-dashoffset 0.5s ease" }}
       />
-      <text x="50%" y={subLabel ? "42%" : "50%"} textAnchor="middle" dy="0.35em" fill={TXT} fontSize={size * (displayText != null ? 0.24 : 0.26)} fontFamily="Inter, sans-serif" fontWeight="700">
+      <text x="50%" y={subLabel ? "42%" : "50%"} textAnchor="middle" dy="0.35em" style={{ fill: TXT }} fontSize={size * (displayText != null ? 0.24 : 0.26)} fontFamily="Inter, sans-serif" fontWeight="700">
         {displayText != null ? displayText : `${value}%`}
       </text>
       {subLabel && (
-        <text x="50%" y="66%" textAnchor="middle" fill={MUTED} fontSize={size * 0.15} fontFamily="Inter, sans-serif" fontWeight="600">
+        <text x="50%" y="66%" textAnchor="middle" style={{ fill: MUTED }} fontSize={size * 0.15} fontFamily="Inter, sans-serif" fontWeight="600">
           {subLabel}
         </text>
       )}
@@ -2343,6 +2427,132 @@ const LIST_GRID_STYLE = { display: "grid", gridTemplateColumns: LIST_GRID_COLUMN
 // affiché seulement quand au moins un filtre est actif (anyFilterActive côté appelant).
 function ResetFiltersButton({ onClick }) {
   return <button onClick={onClick} style={{ ...tabInactive, alignSelf: "flex-start" }} title="Réinitialiser tous les filtres">↺ Réinitialiser</button>;
+}
+
+// Indices de `rows` (lignes DATA.games) appartenant aux mêmes familles d'évolution que la
+// sélection (famille du catalogue National ; une forme sans famille ne ramène qu'elle-même).
+function familyMemberIndices(rows, selection) {
+  const famOf = {};
+  NAT_ALL_FORMS.forEach((f) => { if (f.famille != null) famOf[f.key] = f.famille; });
+  const keyOf = (i) => rows[i][1] + "|" + (rows[i][2] || "");
+  const fams = new Set();
+  const out = new Set(selection || []);
+  out.forEach((i) => { const fam = famOf[keyOf(i)]; if (fam != null) fams.add(fam); });
+  rows.forEach((_, i) => { if (fams.has(famOf[keyOf(i)])) out.add(i); });
+  return out;
+}
+
+// Panneau "Sélection multiple" (onglets jeu) : active le mode sélection, sélectionne les cartes
+// affichées, une boîte entière ou les familles d'évolution des cartes déjà choisies, puis les
+// marque toutes attrapées ou manquantes d'un coup.
+function BulkSelectPanel({ selection, setSelection, visibleIndices, familyIndices, boxes, onApply }) {
+  const active = !!selection;
+  const count = selection ? selection.size : 0;
+  const add = (indices) => setSelection((cur) => new Set([...(cur || []), ...indices]));
+  const small = { ...btnGhost, padding: "6px 12px", fontSize: 12 };
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <CheckboxRow checked={active} onChange={(v) => setSelection(v ? new Set() : null)}>Mode sélection (un appui sélectionne la carte)</CheckboxRow>
+      {active && (
+        <React.Fragment>
+          <div style={{ fontFamily: "Inter, sans-serif", fontSize: 12.5, color: TXT, fontWeight: 700 }}>{count} sélectionné{count > 1 ? "s" : ""}</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            <button onClick={() => add(visibleIndices)} style={small}>Tous les affichés ({visibleIndices.length})</button>
+            <button onClick={() => setSelection(familyIndices(selection))} disabled={!count} style={{ ...small, opacity: count ? 1 : 0.4 }}>+ Familles</button>
+            <button onClick={() => setSelection(new Set())} disabled={!count} style={{ ...small, opacity: count ? 1 : 0.4 }}>Vider</button>
+          </div>
+          {boxes.length > 0 && (
+            <div>
+              <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11.5, color: MUTED, marginBottom: 4 }}>Boîte entière</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 5, maxHeight: 110, overflowY: "auto" }}>
+                {boxes.map((b) => (
+                  <button key={b.label} onClick={() => add(b.indices)} style={{ ...small, padding: "4px 10px", fontSize: 11.5 }}>{b.label}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div style={{ display: "flex", gap: 8 }}>
+            <button onClick={() => onApply(true)} disabled={!count} style={{ ...tabActive, background: OK, border: `1px solid ${OK}`, flex: 1, opacity: count ? 1 : 0.4 }}>✓ Attrapés</button>
+            <button onClick={() => onApply(false)} disabled={!count} style={{ ...tabActive, background: GOLD, border: `1px solid ${GOLD}`, color: INK, flex: 1, opacity: count ? 1 : 0.4 }}>✗ Manquants</button>
+          </div>
+        </React.Fragment>
+      )}
+    </div>
+  );
+}
+
+// Panneau "Prochaines cibles" (onglets jeu dont la marque a des jeux vidéo) : Pokémon manquants
+// dans la marque mais explicitement attrapables dans le jeu choisi (jeuVideo === true), avec leur
+// localisation PokeAPI dans ce jeu. "Afficher dans la liste" pose les filtres équivalents
+// (Statut Manquant + Disponibilité = ce jeu).
+const TARGETS_PAGE = 15;
+function TargetsPanel({ games, game, setGame, rows, isCaught, onShowInList, onOpen }) {
+  const [limit, setLimit] = useState(TARGETS_PAGE);
+  const targets = useMemo(
+    () => rows.map((r, i) => ({ i, nom: r[1], forme: r[2] || null }))
+      .filter((t) => !isCaught(t.i) && jeuVideoFor(t.nom, t.forme)[game] === true),
+    // eslint-disable-next-line
+    [rows, game, isCaught]
+  );
+  const versionSlug = JEU_VIDEO_KEY_TO_POKEAPI_VERSION[game];
+  const label = (games.find((g) => g.key === game) || {}).label || game;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+        {games.map((g) => (
+          <ChoiceChip key={g.key} label={g.label} active={g.key === game} color={ACCENT} onClick={() => { setGame(g.key); setLimit(TARGETS_PAGE); }} />
+        ))}
+      </div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <span style={{ fontFamily: "Inter, sans-serif", fontSize: 12.5, color: TXT, fontWeight: 700 }}>
+          {targets.length} manquant{targets.length > 1 ? "s" : ""} attrapable{targets.length > 1 ? "s" : ""} dans {label}
+        </span>
+        {targets.length > 0 && <button onClick={() => onShowInList(game)} style={{ ...btnGhost, padding: "5px 10px", fontSize: 11.5, flexShrink: 0 }}>Afficher dans la liste</button>}
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        {targets.slice(0, limit).map((t) => (
+          <button key={t.i} onClick={() => onOpen(t.i)} style={{ display: "flex", alignItems: "center", gap: 8, background: PANEL, border: `1px solid ${LINE}`, borderRadius: 10, padding: "5px 8px", cursor: "pointer", textAlign: "left" }}>
+            <Sprite nom={t.nom} forme={t.forme} size={28} />
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ display: "block", fontFamily: "Inter, sans-serif", fontSize: 12.5, fontWeight: 700, color: TXT }}>{t.nom}{t.forme ? <span style={{ color: MUTED, fontWeight: 400 }}> · {t.forme}</span> : null}</span>
+              {versionSlug && <TargetLocation nom={t.nom} forme={t.forme} versionSlug={versionSlug} />}
+            </span>
+          </button>
+        ))}
+      </div>
+      {targets.length > limit && <button onClick={() => setLimit((l) => l + TARGETS_PAGE)} style={{ ...btnGhost, alignSelf: "center" }}>Voir plus ({targets.length - limit})</button>}
+    </div>
+  );
+}
+function TargetLocation({ nom, forme, versionSlug }) {
+  const [text, setText] = useState("…");
+  useEffect(() => {
+    let cancelled = false;
+    const natId = nationalDexIdFor(nom, forme);
+    if (!natId) { setText(""); return; }
+    fetchEncountersByVersion(natId)
+      .then((byVersion) => { if (!cancelled) setText(byVersion[versionSlug] || "Pas de rencontre sauvage connue"); })
+      .catch(() => { if (!cancelled) setText(""); });
+    return () => { cancelled = true; };
+  }, [nom, forme, versionSlug]);
+  return text ? <span style={{ display: "block", fontFamily: "Inter, sans-serif", fontSize: 11, color: MUTED }}>{text}</span> : null;
+}
+
+// Pastille de choix compacte, largeur selon le libellé (TogglePill, elle, a une largeur fixe
+// pensée pour 2 pilules par ligne dans les fiches) : recherche globale, cibles, graphique, Affichage.
+function ChoiceChip({ label, active, color, onClick, title }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      style={{
+        ...btnGhost, padding: "4px 10px", fontSize: 11.5,
+        color: active ? "#fff" : MUTED, background: active ? color : "transparent",
+        border: `1px solid ${active ? color : LINE}`, fontWeight: active ? 700 : 500,
+      }}
+    >{label}</button>
+  );
 }
 
 // Écran d'attente commun des onglets (données de window.storage pas encore chargées).
@@ -2494,7 +2704,7 @@ function AlphaToggle({ active, onToggle, variant }) {
 // déclenche `onLongPress` au lieu de `onClick` — utilisé par les onglets jeu (GameView) pour
 // ouvrir la fiche détail (modification du groupe de boîte) depuis la vue Boîte, sans toucher au
 // comportement des autres onglets (Shiny/National/Event) qui ne passent pas cette prop.
-function BoxCell({ nom, forme, caught, color, alpha, showAlphaToggle, shinySprite, onClick, onToggleAlpha, onLongPress, dashed, badge }) {
+function BoxCell({ nom, forme, caught, color, alpha, showAlphaToggle, shinySprite, onClick, onToggleAlpha, onLongPress, dashed, badge, selected }) {
   const pressTimer = useRef(null);
   const longPressFired = useRef(false);
 
@@ -2517,6 +2727,7 @@ function BoxCell({ nom, forme, caught, color, alpha, showAlphaToggle, shinySprit
 
   return (
     <button
+      className={selected ? "pkdx-card-selected" : undefined}
       onClick={handleClick}
       onPointerDown={startPressTimer}
       onPointerUp={clearPressTimer}
@@ -3355,7 +3566,7 @@ function FicheArtworkBlock({ n, children, editableNumero, numeroValue, onNumeroC
           placeholder={numeroPlaceholder != null ? String(numeroPlaceholder) : "—"}
           style={{
             position: "absolute", top: 8, left: 12, width: 44,
-            fontFamily: "Inter, sans-serif", fontWeight: 800, fontSize: 15, color: "#fff", lineHeight: 1,
+            fontFamily: "Inter, sans-serif", fontWeight: 800, fontSize: 15, color: TXT, lineHeight: 1,
             background: "transparent", border: "none", outline: "none", padding: 0, textAlign: "left",
           }}
         />
@@ -3363,7 +3574,7 @@ function FicheArtworkBlock({ n, children, editableNumero, numeroValue, onNumeroC
         (n != null && n !== "") && (
           <div style={{
             position: "absolute", top: 8, left: 12,
-            fontFamily: "Inter, sans-serif", fontWeight: 800, fontSize: 15, color: "#fff", lineHeight: 1,
+            fontFamily: "Inter, sans-serif", fontWeight: 800, fontSize: 15, color: TXT, lineHeight: 1,
           }}>{n}</div>
         )
       )}
@@ -3827,6 +4038,18 @@ function useCollection(key, length) {
 // placeholder, title } — même contrat que l'ancien bouton d'ajout séparé.
 // Icônes simples réutilisées par les boutons de menu ajoutés à la barre flottante.
 const BarIcon = {
+  select: (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="3" width="8" height="8" rx="2" /><polyline points="5,7 6.6,8.6 9.2,5.6" />
+      <rect x="13" y="13" width="8" height="8" rx="2" /><polyline points="15,17 16.6,18.6 19.2,15.6" />
+      <line x1="14" y1="6" x2="21" y2="6" /><line x1="3" y1="17" x2="10" y2="17" />
+    </svg>
+  ),
+  target: (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4.5" /><circle cx="12" cy="12" r="1" fill="#fff" />
+    </svg>
+  ),
   dex: (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
       <rect x="3" y="3" width="18" height="18" rx="3" />
@@ -4117,6 +4340,13 @@ function useLockBodyScroll(active) {
 // droite des autres boutons du groupe (§ correctif explicite : recentrer le groupe, pas toute la
 // barre — seul l'ordre interne au groupe importait).
 function FloatingCardNav({ onPrev, onNext, hasPrev, hasNext, center }) {
+  // Grand écran : la liste reste visible à côté du panneau — on y garde la carte ouverte en vue
+  // à chaque rendu (navigation ←/→ comprise ; sans effet si elle est déjà visible).
+  useEffect(() => {
+    if (!isDesktopLayout()) return;
+    const el = document.querySelector(".pkdx-card-open");
+    if (el) el.scrollIntoView({ block: "nearest" });
+  });
   const showArrows = hasPrev || hasNext;
   if (!showArrows && !center) return null;
   const btnStyle = (enabled) => ({
@@ -4627,14 +4857,8 @@ function BoxGroupModal({ nom, forme, marque, currentGroup, options, currentJeu, 
             center={(
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <CatalogQuickEditButton nom={nom} forme={forme} style={GLASS_ROUND_BTN} />
-                {onToggleCaught && (
-                  <button
-                    onClick={onToggleCaught}
-                    title={caught ? "Attrapé — clique pour décocher" : "Marquer comme attrapé"}
-                    style={{ ...GLASS_ROUND_BTN, background: caught ? OK : GOLD, color: BG, border: "none", fontSize: 20, fontWeight: 800 }}
-                  >{caught ? "✓" : "+"}</button>
-                )}
-                <button onClick={onCancel} title="Fermer" style={{ ...GLASS_ROUND_BTN, fontSize: 20 }}>×</button>
+                {onToggleCaught && <FicheCaughtToggle caught={caught} onClick={onToggleCaught} />}
+                <FicheCloseButton onClick={onCancel} />
                 <SaveButton dirty={isDirty} onClick={() => onSave(value, jeu, numero)} />
               </div>
             )}
@@ -4951,7 +5175,7 @@ function PairModeBlock({
                     border: `2px solid ${isCaught ? PURPLE : MUTED}`,
                     background: isCaught ? PURPLE : "transparent",
                     display: "flex", alignItems: "center", justifyContent: "center",
-                    color: BG, fontSize: 13, fontWeight: 900, cursor: "pointer",
+                    color: INK, fontSize: 13, fontWeight: 900, cursor: "pointer",
                   }}
                 >{isCaught ? "✓" : ""}</button>
                 <Sprite nom={r.nom} forme={r.forme} size={32} />
@@ -5316,6 +5540,7 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
     // Arrivée depuis Progression : on repart de filtres vierges pour que la liste affichée
     // corresponde exactement au nombre cliqué (sinon les filtres mémorisés de l'onglet s'ajoutent).
     resetFilters();
+    if (initialFilter.search) setSearch(initialFilter.search);
     if (initialFilter.status) setFilter(initialFilter.status);
     if (initialFilter.region) setRegion(new Set([initialFilter.region]));
     if (initialFilter.jeu) setJeuFilter(new Set([initialFilter.jeu]));
@@ -5659,6 +5884,11 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
     return set.size;
   }, [currentRows, currentBoxInfo]);
   const [groupEditTarget, setGroupEditTarget] = useState(null); // index dans `rows`
+  // Sélection multiple (menu ☑) : null = mode normal ; Set d'indices de `rows` en mode sélection,
+  // où un appui sur une carte la (dé)sélectionne au lieu de la cocher/ouvrir.
+  const [selection, setSelection] = useState(null);
+  // Prochaines cibles (menu 🎯) : jeu vidéo choisi, mémorisé par onglet.
+  const [targetGame, setTargetGame] = useCachedState(filterCache, gameKey, "targetGame", null);
   // Options d'affichage du menu Vue et filtre Groupe de boîte : mémorisés par onglet comme les
   // autres filtres (useCachedState), pour ne pas être perdus en changeant d'onglet.
   const [showBoxGroup, setShowBoxGroup] = useCachedState(filterCache, gameKey, "showBoxGroup", false); // groupe sous le nom
@@ -5921,6 +6151,31 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
     }
   };
 
+  const toggleSelected = (i) => {
+    if (i >= rows.length) return; // "jeu seulement" : pas de flag Home à cocher en masse
+    setSelection((cur) => {
+      const next = new Set(cur || []);
+      if (next.has(i)) next.delete(i); else next.add(i);
+      return next;
+    });
+  };
+  // Appui principal sur une carte : sélection en mode sélection, sinon coche rapide.
+  const tap = (i) => (selection ? toggleSelected(i) : toggle(i));
+  // Écriture groupée du flag Home (une seule écriture, donc une seule entrée d'historique).
+  const setCaughtMany = (indices, value) => {
+    const next = effective.slice();
+    indices.forEach((i) => { if (i < rows.length) next[i] = value ? 1 : 0; });
+    setFlags(next);
+    persist(next);
+    if (!value && showJeuMerge && gameSourcesDict && clearGameSources) {
+      indices.forEach((i) => {
+        const key = boxGroupKeyFor(rows[i][1], rows[i][2]);
+        if (gameSourcesDict[key] && gameSourcesDict[key].length > 0) clearGameSources(key);
+      });
+    }
+    setSelection(new Set());
+  };
+
   if (!ready || !effective) {
     return <LoadingScreen />;
   }
@@ -6115,7 +6370,8 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
               alpha={alphaStateFor(it.nom, it.forme).active}
               showAlphaToggle={alphaStateFor(it.nom, it.forme).show}
               onToggleAlpha={() => toggleAlpha(it.i)}
-              onClick={() => toggle(it.i)}
+              selected={!!(selection && selection.has(it.i))}
+              onClick={() => tap(it.i)}
               onLongPress={() => setGroupEditTarget(it.i)}
             />
           )}
@@ -6150,7 +6406,7 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
               const isCaught = !!displayEffective[r.i];
               const alpha = alphaStateFor(r.nom, r.forme);
               return (
-                <button key={r.i} onClick={() => toggle(r.i)} style={{
+                <button key={r.i} className={selection && selection.has(r.i) ? "pkdx-card-selected" : undefined} onClick={() => tap(r.i)} style={{
                   display: "flex", flexDirection: "column", alignItems: "center", gap: 4, textAlign: "center",
                   background: isCaught ? "rgba(76,175,131,0.14)" : PANEL2,
                   border: `1px solid ${isCaught ? OK : LINE}`,
@@ -6167,7 +6423,7 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
                 const isCaught = !!displayEffective[r.i];
                 const alpha = alphaStateFor(r.nom, r.forme);
                 return (
-                  <button key={r.i} onClick={() => toggle(r.i)} style={{
+                  <button key={r.i} className={selection && selection.has(r.i) ? "pkdx-card-selected" : undefined} onClick={() => tap(r.i)} style={{
                     display: "flex", flexDirection: "column", alignItems: "center", gap: 4, textAlign: "center",
                     background: isCaught ? "rgba(76,175,131,0.14)" : PANEL2,
                     border: `1px solid ${isCaught ? OK : LINE}`,
@@ -6207,6 +6463,7 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
             return (
               <div
                 key={r.i}
+                className={selection && selection.has(r.i) ? "pkdx-card-selected" : openCardClass(groupEditTarget === r.i || multiDetailKey === boxGroupKeyFor(r.nom, r.forme))}
                 title={sourcedOnly ? "Attrapé en jeu (pas encore sur Home)" : undefined}
                 style={{
                   display: "flex", alignItems: "center", gap: 8, textAlign: "left",
@@ -6217,20 +6474,20 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
                 }}
               >
                 <button
-                  onClick={() => toggle(r.i)}
+                  onClick={() => tap(r.i)}
                   title={isCaught ? "Marquer comme non capturé (Home)" : "Marquer comme capturé (Home)"}
                   style={{
                     width: 20, height: 20, borderRadius: 6, flexShrink: 0, padding: 0,
                     border: `2px solid ${isCaught ? markColor : MUTED}`,
                     background: isCaught ? markColor : "transparent",
                     display: "flex", alignItems: "center", justifyContent: "center",
-                    color: BG, fontSize: 13, fontWeight: 900, cursor: "pointer",
+                    color: INK, fontSize: 13, fontWeight: 900, cursor: "pointer",
                   }}
                 >{isCaught ? "✓" : ""}</button>
                 <Sprite nom={r.nom} forme={r.forme} size={32} />
                 <span style={{ fontFamily: "monospace", fontSize: 11, color: MUTED, flexShrink: 0, marginRight: -2 }}>{r.n ?? "—"}</span>
                 <span
-                  onClick={(e) => { e.stopPropagation(); if (showJeuMerge) setMultiDetailKey(boxGroupKeyFor(r.nom, r.forme)); else setGroupEditTarget(r.i); }}
+                  onClick={(e) => { e.stopPropagation(); if (selection) toggleSelected(r.i); else if (showJeuMerge) setMultiDetailKey(boxGroupKeyFor(r.nom, r.forme)); else setGroupEditTarget(r.i); }}
                   title={showJeuMerge ? "Ouvrir la fiche de capture (Home, jeux, Jeu - DO, groupe de boîte)" : "Ouvrir la fiche de capture (Jeu, groupe de boîte)"}
                   style={{ overflow: "hidden", flex: 1, cursor: "pointer" }}
                 >
@@ -6272,7 +6529,7 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
                 width: 20, height: 20, borderRadius: 6, flexShrink: 0,
                 border: `2px solid ${OK}`, background: OK,
                 display: "flex", alignItems: "center", justifyContent: "center",
-                color: BG, fontSize: 13, fontWeight: 900,
+                color: INK, fontSize: 13, fontWeight: 900,
               }}>✓</div>
               <Sprite nom={it.nom} forme={it.forme} size={32} shiny={it.shiny} />
               <span style={{ fontFamily: "monospace", fontSize: 11, color: MUTED, flexShrink: 0, marginRight: -2 }}>{it.n ?? "—"}</span>
@@ -6325,6 +6582,44 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
               </div>
             ),
           },
+          {
+            key: "select", title: "Sélection multiple", icon: BarIcon.select, active: !!selection,
+            render: () => {
+              const visible = filtered.map((r) => r.i).filter((i) => i < rows.length);
+              const boxes = [];
+              const byBox = {};
+              visible.forEach((i) => {
+                const b = currentBoxInfo[i];
+                if (!b || !b.boite) return;
+                if (!byBox[b.boite]) { byBox[b.boite] = []; boxes.push(b.boite); }
+                byBox[b.boite].push(i);
+              });
+              return (
+                <BulkSelectPanel
+                  selection={selection}
+                  setSelection={setSelection}
+                  visibleIndices={visible}
+                  familyIndices={(sel) => familyMemberIndices(rows, sel)}
+                  boxes={boxes.map((label) => ({ label, indices: byBox[label] }))}
+                  onApply={(value) => setCaughtMany(Array.from(selection || []), value)}
+                />
+              );
+            },
+          },
+          ...(allMarqueGames.length > 0 ? [{
+            key: "targets", title: "Prochaines cibles", icon: BarIcon.target,
+            render: (close) => (
+              <TargetsPanel
+                games={allMarqueGames}
+                game={targetGame && allMarqueGames.some((g) => g.key === targetGame) ? targetGame : allMarqueGames[0].key}
+                setGame={setTargetGame}
+                rows={rows}
+                isCaught={(i) => !!(displayEffective && displayEffective[i])}
+                onShowInList={(g) => { resetFilters(); setFilter("missing"); setDispoFilter(new Set([g])); close(); }}
+                onOpen={(i) => { setGroupEditTarget(i); close(); }}
+              />
+            ),
+          }] : []),
           {
             key: "filters", title: "Filtres", icon: BarIcon.filter, active: anyFilterActive,
             render: () => (
@@ -6652,7 +6947,7 @@ function ShinyRecordFields({ rec, onField, onMarqueChange, onGmaxState, nom, for
               width: 16, height: 16, borderRadius: 4, flexShrink: 0,
               border: `2px solid ${gState !== "none" ? GOLD : MUTED}`,
               background: gState !== "none" ? GOLD : "transparent",
-              display: "flex", alignItems: "center", justifyContent: "center", color: BG, fontSize: 9, fontWeight: 900,
+              display: "flex", alignItems: "center", justifyContent: "center", color: INK, fontSize: 9, fontWeight: 900,
             }}>{gBoxLabel}</span>
             {gLabel}
           </button>
@@ -6702,7 +6997,7 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
   const windowWidth = useWindowWidth();
   const effCols = effectiveGridCols(gridCols, windowWidth);
   const [grilleSortMode, setGrilleSortMode] = useCachedState(filterCache, "shiny", "grilleSortMode", "boite"); // "boite" | "numero"
-  const savedScroll = useRef(0);
+  const ficheScroll = useFicheScroll();
 
   // Filtre reçu depuis l'onglet Progression (clic sur une région précise) — appliqué à chaque
   // nouvel envoi, pour fonctionner même si cet onglet reste monté en arrière-plan.
@@ -6711,6 +7006,7 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
     // Arrivée depuis Progression : on repart de filtres vierges pour que la liste affichée
     // corresponde exactement au nombre cliqué (sinon les filtres mémorisés de l'onglet s'ajoutent).
     resetFilters();
+    if (initialFilter.search) setSearch(initialFilter.search);
     if (initialFilter.status) setFilter(initialFilter.status);
     if (initialFilter.region) setRegion(new Set([initialFilter.region]));
     if (initialFilter.marque) setMarque(new Set([initialFilter.marque]));
@@ -6724,7 +7020,7 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
   useEffect(() => { if (viewMode === "grid") setViewMode("list"); }, [viewMode]);
 
   const openEntry = (key, occIdx) => {
-    savedScroll.current = window.scrollY;
+    ficheScroll.onOpen();
     setSelected(key);
     if (viewMode === "list" && listSubMode === "actuelle" && occIdx != null) {
       setSelectedOccIdx(occIdx);
@@ -6733,11 +7029,10 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
       setSelectedOccIdx(null);
       setDetailShowAll(true);
     }
-    window.scrollTo(0, 0);
   };
   const closeEntry = () => {
     setSelected(null);
-    requestAnimationFrame(() => window.scrollTo(0, savedScroll.current));
+    ficheScroll.onClose();
   };
 
   const resetFilters = () => {
@@ -7107,8 +7402,8 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
               // l'ancien bouton "+ Capture" flottant séparé).
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <CatalogQuickEditButton nom={selectedEntry[1]} forme={selectedEntry[2]} style={GLASS_ROUND_BTN} />
-                <button onClick={() => addCatch(selected)} title="Ajouter une capture" style={{ ...GLASS_ROUND_BTN, background: GOLD, color: BG, border: "none", fontSize: 22, fontWeight: 800 }}>+</button>
-                <button onClick={closeEntry} title="Fermer" style={{ ...GLASS_ROUND_BTN, fontSize: 20 }}>×</button>
+                <button onClick={() => addCatch(selected)} title="Ajouter une capture" style={{ ...GLASS_ROUND_BTN, background: GOLD, color: INK, border: "none", fontSize: 22, fontWeight: 800 }}>+</button>
+                <FicheCloseButton onClick={closeEntry} />
               </div>
             )}
           />
@@ -7236,7 +7531,7 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
             const sortedRecs = [...recs].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
             const isCaught = !!sortedRecs[occIdx];
             return (
-              <button key={r.i} onClick={() => openEntry(r.key, viewMode === "list" ? occIdx : undefined)} style={{
+              <button key={r.i} className={openCardClass(r.key === selected)} onClick={() => openEntry(r.key, viewMode === "list" ? occIdx : undefined)} style={{
                 display: "flex", flexDirection: "column", alignItems: "center", gap: 4, textAlign: "center",
                 background: r.key === selected ? "rgba(255,197,61,0.18)" : isCaught ? "rgba(255,197,61,0.10)" : PANEL2,
                 border: `1px solid ${r.key === selected ? GOLD : isCaught ? GOLD : LINE}`,
@@ -7283,11 +7578,12 @@ function ShinyView({ initialFilter, onConsumeFilter, onOpenProgress, filterCache
                   minWidth: 20, height: 20, borderRadius: 6, flexShrink: 0, padding: "0 3px",
                   border: `2px solid ${isCaught ? GOLD : MUTED}`,
                   background: isCaught ? GOLD : "transparent",
-                  display: "flex", alignItems: "center", justifyContent: "center", color: BG, fontSize: 10, fontWeight: 900,
+                  display: "flex", alignItems: "center", justifyContent: "center", color: INK, fontSize: 10, fontWeight: 900,
                   cursor: "pointer",
                 }}
               >{checkLabel}</button>
               <div
+                className={openCardClass(r.key === selected)}
                 onClick={() => openEntry(r.key, isFormeMode ? undefined : occIdx)}
                 role="button" tabIndex={0}
                 title="Voir le détail"
@@ -7448,6 +7744,7 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
     // Arrivée depuis Progression : on repart de filtres vierges pour que la liste affichée
     // corresponde exactement au nombre cliqué (sinon les filtres mémorisés de l'onglet s'ajoutent).
     resetFilters();
+    if (initialFilter.search) setSearch(initialFilter.search);
     if (initialFilter.marque) setMarqueFilter(new Set([initialFilter.marque]));
     if (initialFilter.jeu) setJeuFilter(new Set([initialFilter.jeu]));
     if (initialFilter.home) setLocationFilter(new Set([DEFAULT_LOCATION]));
@@ -7467,7 +7764,7 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
   useEffect(() => { setCardPos(0); }, [selected]);
   useLockBodyScroll(!!selected);
   const [limit, setLimit] = useState(150);
-  const savedScroll = useRef(0);
+  const ficheScroll = useFicheScroll();
   const BOX_SIZE = 30;
 
   // Catalogue : une ligne par exemplaire réellement possédé (pas de forme "manquante"),
@@ -7597,15 +7894,14 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
   };
 
   const openEntry = (key, recIdx) => {
-    savedScroll.current = window.scrollY;
+    ficheScroll.onOpen();
     setSelected(key);
     setSelectedRecIdx(recIdx != null ? recIdx : null);
     setDetailShowAll(recIdx == null);
-    window.scrollTo(0, 0);
   };
   const closeEntry = () => {
     setSelected(null);
-    requestAnimationFrame(() => window.scrollTo(0, savedScroll.current));
+    ficheScroll.onClose();
   };
 
   const addCatch = (key, openAfter) => {
@@ -7676,8 +7972,8 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
             center={(
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <CatalogQuickEditButton nom={selNom} forme={selForme} style={GLASS_ROUND_BTN} />
-                <button onClick={() => addCatch(selected, false)} title="Ajouter un exemplaire" style={{ ...GLASS_ROUND_BTN, background: GOLD, color: BG, border: "none", fontSize: 22, fontWeight: 800 }}>+</button>
-                <button onClick={closeEntry} title="Fermer" style={{ ...GLASS_ROUND_BTN, fontSize: 20 }}>×</button>
+                <button onClick={() => addCatch(selected, false)} title="Ajouter un exemplaire" style={{ ...GLASS_ROUND_BTN, background: GOLD, color: INK, border: "none", fontSize: 22, fontWeight: 800 }}>+</button>
+                <FicheCloseButton onClick={closeEntry} />
               </div>
             )}
           />
@@ -7854,7 +8150,7 @@ function DoubleView({ initialFilter, onConsumeFilter, filterCache }) {
       {viewMode === "list" && (
       <div style={LIST_GRID_STYLE}>
         {filtered.slice(0, limit).map((r) => (
-          <button key={r.i} onClick={() => openEntry(r.key, r.recIdx)} style={{
+          <button key={r.i} className={openCardClass(r.key === selected)} onClick={() => openEntry(r.key, r.recIdx)} style={{
             display: "flex", alignItems: "center", gap: 10, textAlign: "left",
             background: r.key === selected ? "rgba(255,197,61,0.18)" : "rgba(255,197,61,0.10)",
             border: `1px ${!isInHome1(r.rec) ? "dashed" : "solid"} ${r.rec.shiny ? GOLD : ACCENT}`,
@@ -8037,6 +8333,7 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
     // Arrivée depuis Progression : on repart de filtres vierges pour que la liste affichée
     // corresponde exactement au nombre cliqué (sinon les filtres mémorisés de l'onglet s'ajoutent).
     resetFilters();
+    if (initialFilter.search) setSearch(initialFilter.search);
     if (initialFilter.status) setFilter(initialFilter.status);
     if (initialFilter.marque) setMarqueFilter(new Set([initialFilter.marque]));
     if (initialFilter.boite !== undefined) setBoiteFilter(new Set([initialFilter.boite ? "oui" : "non"]));
@@ -8057,7 +8354,7 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
   const [gridCols, setGridCols] = useCachedState(filterCache, "event", "gridCols", 6);
   const windowWidth = useWindowWidth();
   const effCols = effectiveGridCols(gridCols, windowWidth);
-  const savedScroll = useRef(0);
+  const ficheScroll = useFicheScroll();
   const BOX_SIZE = 30;
 
   const marqueOrderIndex = (m) => {
@@ -8168,13 +8465,12 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
   };
 
   const openEntry = (key) => {
-    savedScroll.current = window.scrollY;
+    ficheScroll.onOpen();
     setSelected(key);
-    window.scrollTo(0, 0);
   };
   const closeEntry = () => {
     setSelected(null);
-    requestAnimationFrame(() => window.scrollTo(0, savedScroll.current));
+    ficheScroll.onClose();
   };
 
   const addEntry = (nom, forme) => {
@@ -8209,7 +8505,7 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
           left={{
             label: "Progression",
             rings: [
-              { pct: 100, color: EVENTORANGE, caption: `${total} events` },
+              { plain: true, text: `${total} events` },
               { pct: pct(totalAttrape, total), color: OK, caption: `${totalAttrape} attrapés` },
             ],
           }}
@@ -8238,12 +8534,8 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
             center={(
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <CatalogQuickEditButton nom={r.nom} forme={r.forme} style={GLASS_ROUND_BTN} />
-                <button
-                  onClick={() => updateCustom(r.idx, "attrape", !r.attrape)}
-                  title={r.attrape ? "Attrapé — clique pour décocher" : "Marquer comme attrapé"}
-                  style={{ ...GLASS_ROUND_BTN, background: r.attrape ? OK : GOLD, color: BG, border: "none", fontSize: 20, fontWeight: 800 }}
-                >{r.attrape ? "✓" : "+"}</button>
-                <button onClick={closeEntry} title="Fermer" style={{ ...GLASS_ROUND_BTN, fontSize: 20 }}>×</button>
+                <FicheCaughtToggle caught={r.attrape} onClick={() => updateCustom(r.idx, "attrape", !r.attrape)} />
+                <FicheCloseButton onClick={closeEntry} />
               </div>
             )}
           />
@@ -8263,7 +8555,7 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
                       width: 16, height: 16, borderRadius: 4, flexShrink: 0,
                       border: `2px solid ${GOLD}`, background: GOLD,
                       display: "inline-flex", alignItems: "center", justifyContent: "center",
-                      color: BG, fontSize: 9, fontWeight: 900,
+                      color: INK, fontSize: 9, fontWeight: 900,
                     }}>G</span>
                   )}
                   {r.enBoite && <span title="Déjà dans une boîte de jeu (non recompté)" style={{ fontSize: 13 }}>📦</span>}
@@ -8357,7 +8649,7 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
       {viewMode === "grid" && (
         <div style={{ display: "grid", gridTemplateColumns: `repeat(${effCols}, 1fr)`, gap: 6 }}>
           {filtered.slice(0, limit).map((r) => (
-            <button key={r.i} onClick={() => openEntry(r.key)} style={{
+            <button key={r.i} className={openCardClass(r.key === selected)} onClick={() => openEntry(r.key)} style={{
               display: "flex", flexDirection: "column", alignItems: "center", gap: 4, textAlign: "center",
               background: r.attrape ? "rgba(255,140,26,0.14)" : PANEL2,
               border: `1px solid ${r.shiny ? GOLD : (r.attrape ? EVENTORANGE : LINE)}`,
@@ -8370,7 +8662,7 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
                   border: `2px solid ${r.attrape ? OK : MUTED}`,
                   background: r.attrape ? OK : "transparent",
                   display: "flex", alignItems: "center", justifyContent: "center",
-                  color: BG, fontSize: 9, fontWeight: 900,
+                  color: INK, fontSize: 9, fontWeight: 900,
                 }}>{r.attrape ? "✓" : ""}</span>
                 {(r.marque === "LA" || r.marque === "LZA") && (
                   <span style={{ fontSize: 11, fontWeight: 900, color: "#E85D6B" }}>α</span>
@@ -8381,7 +8673,7 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
                     width: 14, height: 14, borderRadius: 4, flexShrink: 0,
                     border: `2px solid ${GOLD}`, background: GOLD,
                     display: "inline-flex", alignItems: "center", justifyContent: "center",
-                    color: BG, fontSize: 8, fontWeight: 900,
+                    color: INK, fontSize: 8, fontWeight: 900,
                   }}>G</span>
                 )}
                 {r.enBoite && <span title="Déjà dans une boîte de jeu (non recompté)" style={{ fontSize: 11 }}>📦</span>}
@@ -8410,10 +8702,11 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
                 border: `2px solid ${r.attrape ? OK : MUTED}`,
                 background: r.attrape ? OK : "transparent",
                 display: "flex", alignItems: "center", justifyContent: "center",
-                color: BG, fontSize: 13, fontWeight: 900, cursor: "pointer",
+                color: INK, fontSize: 13, fontWeight: 900, cursor: "pointer",
               }}
             >{r.attrape ? "✓" : ""}</button>
             <div
+              className={openCardClass(r.key === selected)}
               onClick={() => openEntry(r.key)}
               role="button" tabIndex={0}
               title="Voir le détail"
@@ -8442,7 +8735,7 @@ function EventView({ initialFilter, onConsumeFilter, filterCache }) {
                     width: 14, height: 14, borderRadius: 4, flexShrink: 0,
                     border: `2px solid ${GOLD}`, background: GOLD,
                     display: "inline-flex", alignItems: "center", justifyContent: "center",
-                    color: BG, fontSize: 8, fontWeight: 900,
+                    color: INK, fontSize: 8, fontWeight: 900,
                   }}>G</span>
                 )}
                 {r.enBoite && (
@@ -8792,6 +9085,7 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
     // Arrivée depuis Progression : on repart de filtres vierges pour que la liste affichée
     // corresponde exactement au nombre cliqué (sinon les filtres mémorisés de l'onglet s'ajoutent).
     resetFilters();
+    if (initialFilter.search) setSearch(initialFilter.search);
     if (initialFilter.marque) setMarqueFilter(new Set([initialFilter.marque]));
     if (initialFilter.jeu) setJeuFilter(new Set([initialFilter.jeu]));
     if (initialFilter.home) setOuFilter(new Set([DEFAULT_LOCATION]));
@@ -8805,7 +9099,7 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
   const [gridCols, setGridCols] = useCachedState(filterCache, "interjeu", "gridCols", 6);
   const windowWidth = useWindowWidth();
   const effCols = effectiveGridCols(gridCols, windowWidth);
-  const savedScroll = useRef(0);
+  const ficheScroll = useFicheScroll();
   const BOX_SIZE = 30;
 
   const catalog = useMemo(() => {
@@ -8916,15 +9210,14 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
 
   const [addForm, setAddForm] = useState(null); // null | { date, mode, details } — formulaire inline "+ Ajouter dans Shiny/Double"
   const openEntry = (key) => {
-    savedScroll.current = window.scrollY;
+    ficheScroll.onOpen();
     setSelected(key);
     setAddForm(null);
-    window.scrollTo(0, 0);
   };
   const closeEntry = () => {
     setSelected(null);
     setAddForm(null);
-    requestAnimationFrame(() => window.scrollTo(0, savedScroll.current));
+    ficheScroll.onClose();
   };
 
   const updateCustom = (idx, field, value) => {
@@ -9052,7 +9345,7 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
             center={(
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <CatalogQuickEditButton nom={r.nomApres} forme={r.formeApres} style={GLASS_ROUND_BTN} />
-                <button onClick={closeEntry} title="Fermer" style={{ ...GLASS_ROUND_BTN, fontSize: 20 }}>×</button>
+                <FicheCloseButton onClick={closeEntry} />
               </div>
             )}
           />
@@ -9277,7 +9570,7 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
                     </div>
                     <button
                       onClick={() => { addInterjeuToShinyOrDouble(r, addForm.date, addForm.mode, addForm.details); setAddForm(null); }}
-                      style={{ ...tabActive, background: GOLD, color: BG }}
+                      style={{ ...tabActive, background: GOLD, color: INK }}
                     >
                       Confirmer
                     </button>
@@ -9308,7 +9601,7 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
       {viewMode === "grid" && (
         <div style={{ display: "grid", gridTemplateColumns: `repeat(${effCols}, 1fr)`, gap: 6 }}>
           {filtered.slice(0, limit).map((r) => (
-            <button key={r.i} onClick={() => openEntry(r.key)} style={{
+            <button key={r.i} className={openCardClass(r.key === selected)} onClick={() => openEntry(r.key)} style={{
               display: "flex", flexDirection: "column", alignItems: "center", gap: 4, textAlign: "center",
               background: PANEL2,
               border: `1px solid ${r.shiny ? GOLD : LINE}`,
@@ -9337,6 +9630,7 @@ function InterjeuView({ initialFilter, onConsumeFilter, filterCache }) {
               borderRadius: 18, padding: "7px 12px",
             }}>
             <div
+              className={openCardClass(r.key === selected)}
               onClick={() => openEntry(r.key)}
               role="button" tabIndex={0}
               title="Voir le détail"
@@ -10049,8 +10343,7 @@ async function applyCatalogCustomizations() {
 // ("saphiralpha", "rougefeuswitch"...). Garantit l'unicité via `isTaken(clé)` en ajoutant un
 // suffixe numérique si besoin.
 function slugifyJeuVideoKey(label, isTaken) {
-  const base = String(label || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase().replace(/[^a-z0-9]+/g, "") || "jeu";
+  const base = stripAccents(label).toLowerCase().replace(/[^a-z0-9]+/g, "") || "jeu";
   let key = base, n = 2;
   while (isTaken(key)) key = base + (n++);
   return key;
@@ -11208,6 +11501,30 @@ function SettingsSection({
 
 // Section "Synchronisation Google Drive" de Paramètres : état, synchro manuelle, actions forcées,
 // miroir Excel et configuration du relais Apps Script (voir driveSmartSync et google-apps-script.gs).
+// Paramètres → Affichage : thème et taille du texte, propres à cet appareil (voir readUiPrefs).
+function DisplaySettingsSection() {
+  const [prefs, setPrefs] = useState(readUiPrefs);
+  const update = (patch) => { const next = { ...prefs, ...patch }; setPrefs(next); saveUiPrefs(next); };
+  const label = { fontFamily: "Inter, sans-serif", fontSize: 11.5, fontWeight: 700, color: TXT, marginBottom: 6 };
+  return (
+    <div style={{ background: PANEL2, border: `1px solid ${LINE}`, borderRadius: 16, padding: 14, marginBottom: 14 }}>
+      <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 14, color: TXT, marginBottom: 10 }}>Affichage (cet appareil)</div>
+      <div style={label}>Thème</div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
+        {[["dark", "Sombre"], ["light", "Clair"], ["auto", "Comme le système"]].map(([k, l]) => (
+          <ChoiceChip key={k} label={l} active={prefs.theme === k} color={ACCENT} onClick={() => update({ theme: k })} />
+        ))}
+      </div>
+      <div style={label}>Taille du texte</div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+        {UI_TEXT_SCALES.map(([v, l]) => (
+          <ChoiceChip key={v} label={l} active={prefs.textScale === v} color={ACCENT} onClick={() => update({ textScale: v })} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function DriveSyncSection({ collapsed, onToggle }) {
   const s = useDriveSync();
   const c = s.cfg;
@@ -11902,6 +12219,7 @@ function SettingsView() {
       </div>
 
       <DriveSyncSection collapsed={collapsed.drive} onToggle={() => toggleSection("drive")} />
+      <DisplaySettingsSection />
     </div>
   );
 }
@@ -12092,6 +12410,7 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
     // Arrivée depuis Progression : on repart de filtres vierges pour que la liste affichée
     // corresponde exactement au nombre cliqué (sinon les filtres mémorisés de l'onglet s'ajoutent).
     resetFilters();
+    if (initialFilter.search) setSearch(initialFilter.search);
     if (initialFilter.status) setFilter(initialFilter.status);
     if (initialFilter.region) setRegion(new Set([initialFilter.region]));
     if (initialFilter.marque) setJeuFilter(new Set([initialFilter.marque]));
@@ -12128,7 +12447,7 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
   const [cardPos, setCardPos] = useState(0);
   useEffect(() => { setCardPos(0); setCatalogEditOpen(false); setEvoChainEditOpen(false); }, [selectedNom, onlyFormKey]);
   useLockBodyScroll(!!selectedNom);
-  const savedScroll = useRef(0);
+  const ficheScroll = useFicheScroll();
   const { liveRows, ready, toggleGameCaught, removeShinyForGame, addShinyForGame, shinyCatches, toggleAlpha } = useLiveNat();
   const { customMarques, customModes, customLocations, customJeux, customDetails, modeMarques, detailMarques } = useCustomLists();
   // Sources "en jeu" (game_tab_sources, toutes marques) et vues Jeu configurées (custom_jeu_views,
@@ -12517,15 +12836,14 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
   const ownedForms = rows.filter((r) => isCaughtEff(r)).length;
 
   const openSpecies = (nom, formKey) => {
-    savedScroll.current = window.scrollY;
+    ficheScroll.onOpen();
     setSelectedNom(nom);
     setOnlyFormKey(formKey || null);
-    window.scrollTo(0, 0);
   };
   const closeSpecies = () => {
     setSelectedNom(null);
     setOnlyFormKey(null);
-    requestAnimationFrame(() => window.scrollTo(0, savedScroll.current));
+    ficheScroll.onClose();
   };
 
   // Navigation entre fiches ESPÈCES/FORMES DIFFÉRENTES (§ demande explicite), au sein de la
@@ -12617,7 +12935,7 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
 
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 16 }}>
               <button onClick={() => setShinyPrompt(null)} style={btnGhost}>Annuler</button>
-              <button onClick={confirmShinyPrompt} style={{ ...tabActive, background: GOLD, color: BG }}>Ajouter</button>
+              <button onClick={confirmShinyPrompt} style={{ ...tabActive, background: GOLD, color: INK }}>Ajouter</button>
             </div>
           </div>
         </div>
@@ -12654,7 +12972,7 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
                   onOpenChange={setCatalogEditOpen}
                   style={GLASS_ROUND_BTN}
                 />
-                <button onClick={closeSpecies} title="Fermer" style={{ ...GLASS_ROUND_BTN, fontSize: 20 }}>×</button>
+                <FicheCloseButton onClick={closeSpecies} />
               </div>
             )}
           />
@@ -12770,8 +13088,8 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
                                     fontFamily: "Inter, sans-serif", fontSize: 9.5, fontWeight: vueCaught ? 700 : 500,
                                   }}
                                 >
-                                  <span style={{ color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{vue.label}</span>
-                                  <span style={{ color: "#fff" }}>{vueCaught ? "✓" : "✗"}</span>
+                                  <span style={{ color: TXT, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{vue.label}</span>
+                                  <span style={{ color: TXT }}>{vueCaught ? "✓" : "✗"}</span>
                                 </button>
                               );
                             })}
@@ -12859,7 +13177,7 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
             const rCaught = isCaughtEff(r);
             if (viewMode === "list") {
               return (
-                <button key={i} onClick={() => openSpecies(r[1], r[1] + "|" + (r[2] || ""))} style={{
+                <button key={i} className={openCardClass(r[1] === selectedNom && (!onlyFormKey || onlyFormKey === r[1] + "|" + (r[2] || "")))} onClick={() => openSpecies(r[1], r[1] + "|" + (r[2] || ""))} style={{
                   display: "flex", alignItems: "center", gap: 8, textAlign: "left",
                   background: rCaught ? "rgba(76,175,131,0.25)" : PANEL2,
                   border: `1px solid ${rCaught ? OK : LINE}`,
@@ -12889,7 +13207,7 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
               );
             }
             return (
-              <button key={i} onClick={() => openSpecies(r[1], r[1] + "|" + (r[2] || ""))} style={{
+              <button key={i} className={openCardClass(r[1] === selectedNom && (!onlyFormKey || onlyFormKey === r[1] + "|" + (r[2] || "")))} onClick={() => openSpecies(r[1], r[1] + "|" + (r[2] || ""))} style={{
                 display: "flex", flexDirection: "column", alignItems: "center", gap: 6, textAlign: "center",
                 background: rCaught ? "rgba(76,175,131,0.25)" : PANEL2,
                 border: `1px solid ${rCaught ? OK : LINE}`,
@@ -12912,7 +13230,7 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
           {filteredSpecies.slice(0, limit).map((sp) => {
             if (viewMode === "list") {
               return (
-                <button key={sp.nom} onClick={() => openSpecies(sp.nom)} style={{
+                <button key={sp.nom} className={openCardClass(sp.nom === selectedNom)} onClick={() => openSpecies(sp.nom)} style={{
                   display: "flex", alignItems: "center", gap: 8, textAlign: "left",
                   background: sp.owned === sp.total ? "rgba(76,175,131,0.25)" : sp.owned > 0 ? "rgba(255,197,61,0.15)" : PANEL2,
                   border: `1px solid ${sp.owned === sp.total ? OK : sp.owned > 0 ? GOLD : LINE}`,
@@ -12937,7 +13255,7 @@ function NationalView({ initialFilter, onConsumeFilter, onOpenProgress, filterCa
               );
             }
             return (
-              <button key={sp.nom} onClick={() => openSpecies(sp.nom)} style={{
+              <button key={sp.nom} className={openCardClass(sp.nom === selectedNom)} onClick={() => openSpecies(sp.nom)} style={{
                 display: "flex", flexDirection: "column", alignItems: "center", gap: 6, textAlign: "center",
                 background: sp.owned === sp.total ? "rgba(76,175,131,0.25)" : sp.owned > 0 ? "rgba(255,197,61,0.15)" : PANEL2,
                 border: `1px solid ${sp.owned === sp.total ? OK : sp.owned > 0 ? GOLD : LINE}`,
@@ -13257,7 +13575,110 @@ function ShinyDetailTable({ onOpen, onBack }) {
           </tbody>
         </table>
       </div>
+      <ShinyTimeline catches={catches} />
       <FloatingBackButton onClick={onBack} />
+    </div>
+  );
+}
+
+// Statistiques Shiny dans le temps (tableau Shiny de %) : captures par mois ou par année, d'après
+// la date de chaque capture du catalogue Shiny (shinyCatalogRecordLists, mêmes captures que les
+// compteurs). Une seule série → pas de légende ; barres fines dorées, survol/appui = valeur exacte.
+const MONTHS_FR = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+function ShinyTimeline({ catches }) {
+  const [unit, setUnit] = useState("month"); // "month" | "year"
+  const [hover, setHover] = useState(null);
+  const [width, setWidth] = useState(600);
+  const boxRef = useRef(null);
+  useEffect(() => {
+    if (!boxRef.current || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => setWidth(Math.max(240, Math.floor(entries[0].contentRect.width))));
+    ro.observe(boxRef.current);
+    return () => ro.disconnect();
+  }, []);
+  const stats = useMemo(() => {
+    const counts = {};
+    let undated = 0;
+    shinyCatalogRecordLists(catches).forEach((arr) => arr.forEach((rec) => {
+      const iso = excelParseDateFR(rec.date);
+      if (!/^\d{4}-\d{2}/.test(iso)) { undated++; return; }
+      const k = unit === "month" ? iso.slice(0, 7) : iso.slice(0, 4);
+      counts[k] = (counts[k] || 0) + 1;
+    }));
+    const keys = Object.keys(counts).sort();
+    if (!keys.length) return { buckets: [], undated, total: 0 };
+    const buckets = [];
+    if (unit === "year") {
+      for (let y = Number(keys[0]); y <= Number(keys[keys.length - 1]); y++) buckets.push({ k: String(y), n: counts[y] || 0 });
+    } else {
+      let [y, m] = keys[0].split("-").map(Number);
+      const [y1, m1] = keys[keys.length - 1].split("-").map(Number);
+      while (y < y1 || (y === y1 && m <= m1)) {
+        const k = `${y}-${String(m).padStart(2, "0")}`;
+        buckets.push({ k, n: counts[k] || 0 });
+        if (++m > 12) { m = 1; y++; }
+      }
+    }
+    return { buckets, undated, total: buckets.reduce((a, b) => a + b.n, 0) };
+  }, [catches, unit]);
+  const labelOf = (k) => (unit === "year" ? k : `${MONTHS_FR[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)}`);
+  const { buckets } = stats;
+  const max = Math.max(1, ...buckets.map((b) => b.n));
+  const best = buckets.reduce((a, b) => (b.n > (a ? a.n : 0) ? b : a), null);
+  const H = 160, padL = 28, padB = 22, padT = 8;
+  const plotW = width - padL - 4;
+  const step = buckets.length ? plotW / buckets.length : plotW;
+  const barW = Math.max(2, Math.min(28, step - 2));
+  const y = (n) => padT + (H - padT - padB) * (1 - n / max);
+  const ticks = [0, Math.ceil(max / 2), max].filter((v, i, a) => a.indexOf(v) === i);
+  const labelEvery = Math.max(1, Math.ceil(buckets.length / Math.max(1, Math.floor(plotW / 70))));
+  const shown = hover != null ? buckets[hover] : null;
+  return (
+    <div style={{ marginTop: 22 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", marginBottom: 6 }}>
+        <div style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 14, color: TXT }}>Captures Shiny dans le temps</div>
+        <div style={{ display: "flex", gap: 6 }}>
+          {[["month", "Par mois"], ["year", "Par année"]].map(([k, l]) => (
+            <ChoiceChip key={k} label={l} active={unit === k} color={GOLD} onClick={() => { setUnit(k); setHover(null); }} />
+          ))}
+        </div>
+      </div>
+      <div style={{ fontFamily: "Inter, sans-serif", fontSize: 12, color: MUTED, marginBottom: 8, minHeight: 16 }}>
+        {shown
+          ? <span style={{ color: TXT, fontWeight: 700 }}>{labelOf(shown.k)} : {shown.n} shiny</span>
+          : <>{stats.total} capture{stats.total > 1 ? "s" : ""} datée{stats.total > 1 ? "s" : ""}{best ? ` · record : ${labelOf(best.k)} (${best.n})` : ""}{stats.undated ? ` · ${stats.undated} sans date` : ""}</>}
+      </div>
+      <div ref={boxRef} style={{ width: "100%" }}>
+        {buckets.length === 0 ? (
+          <div style={{ fontFamily: "Inter, sans-serif", fontSize: 12, color: MUTED }}>Aucune capture datée pour l'instant.</div>
+        ) : (
+          <svg width={width} height={H} style={{ display: "block" }} onMouseLeave={() => setHover(null)}>
+            {ticks.map((t) => (
+              <g key={t}>
+                <line x1={padL} x2={width - 4} y1={y(t)} y2={y(t)} style={{ stroke: LINE }} strokeWidth={1} />
+                <text x={padL - 6} y={y(t) + 3.5} textAnchor="end" fontSize={10} style={{ fill: MUTED }} fontFamily="Inter, sans-serif">{t}</text>
+              </g>
+            ))}
+            {buckets.map((b, i) => {
+              const x = padL + i * step + (step - barW) / 2;
+              const top = y(b.n);
+              const h = H - padB - top;
+              return (
+                <g key={b.k} onMouseEnter={() => setHover(i)} onClick={() => setHover(i)} style={{ cursor: "default" }}>
+                  <rect x={padL + i * step} y={padT} width={step} height={H - padT - padB} fill="transparent" />
+                  {b.n > 0 && <path d={`M${x},${H - padB} V${top + Math.min(4, h)} Q${x},${top} ${x + Math.min(4, barW / 2)},${top} H${x + barW - Math.min(4, barW / 2)} Q${x + barW},${top} ${x + barW},${top + Math.min(4, h)} V${H - padB} Z`} fill={GOLD} opacity={hover == null || hover === i ? 1 : 0.45} />}
+                  {i % labelEvery === 0 && (
+                    <text x={padL + i * step + step / 2} y={H - 6} textAnchor="middle" fontSize={10} style={{ fill: MUTED }} fontFamily="Inter, sans-serif">
+                      {unit === "year" ? b.k : (b.k.slice(5, 7) === "01" || i === 0 ? `${MONTHS_FR[Number(b.k.slice(5, 7)) - 1]} ${b.k.slice(2, 4)}` : MONTHS_FR[Number(b.k.slice(5, 7)) - 1])}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+            <line x1={padL} x2={width - 4} y1={H - padB} y2={H - padB} style={{ stroke: MUTED }} strokeWidth={1} />
+          </svg>
+        )}
+      </div>
     </div>
   );
 }
@@ -14058,6 +14479,7 @@ function Overview({ openGame, openShiny, openNational, openEvent, openDouble, op
           </div>
         </div>
       )}
+      <HistoryPanel />
       {doBreakdownFor && (
         <div
           style={dialogOverlayStyle()}
@@ -15616,7 +16038,9 @@ const HELP_CONTENT = {
     body: [
       "Vue d'ensemble de ta collection : un cercle de progression par onglet jeu, plus les totaux National et Shiny.",
       "Cliquer sur un cercle ou une carte ouvre directement le tableau détaillé correspondant, ou t'amène sur l'onglet concerné avec uniquement le filtre correspondant au nombre cliqué (les autres filtres de l'onglet sont remis à zéro).",
-      "Sur ordinateur, les fiches s'ouvrent dans un panneau à droite : la liste reste visible et les flèches ←/→ du clavier passent d'une fiche à l'autre.",
+      "Sur ordinateur, les fiches s'ouvrent dans un panneau à droite : la liste reste visible (un clic sur une autre carte change de fiche) et les flèches ←/→ passent d'une fiche à l'autre. Raccourcis : « / » recherche, « Échap » ferme la fiche, « Espace » bascule Attrapé.",
+      "🔍 (en-tête) : recherche un Pokémon dans toute la collection et montre où il se trouve (marques, Shiny, Double, Event, Interjeu, Home 2) ; un clic ouvre l'onglet filtré sur ce nom.",
+      "\"Dernières modifications\" : les 10 dernières actions de cet appareil, avec \"↶ Annuler\" sur la plus récente. Le tableau Shiny (carte Shiny) se termine par le graphique des captures dans le temps.",
       "Les blocs Alpha, Gmax et \"Jeu - DO\" résument respectivement les captures Alpha (LA/LZA), les formes Dynamax, et l'origine déclarée par Pokémon.",
     ],
   },
@@ -15671,6 +16095,8 @@ const HELP_CONTENT = {
       "Menu Mode (marques avec des vues Jeu configurées) : Home (uniquement ce que tu as sur Pokémon Home), Home + jeu (coche violette si obtenu uniquement en jeu) et une vue par jeu précis, avec sa propre liste, ses numéros et ses boîtes. ⚙️ \"Vues Jeu\" pour les créer et régler leurs boîtes.",
       "Fiche de capture : pilules \"Disponible dans\" pour indiquer dans quel(s) jeu(x) de la marque (et sur Home) ce Pokémon existe réellement.",
       "Filtres : Statut, Région, Groupe de boîte, Jeu - DO, Disponibilité (marques à vues), Taille (LA/LZA), Dynamax (marques à formes Gmax), Sorti (Go).",
+      "☑ Sélection multiple : en mode sélection, un appui sélectionne la carte ; sélectionne aussi tous les affichés, une boîte entière ou les familles, puis marque tout Attrapé ou Manquant.",
+      "🎯 Prochaines cibles (marques à jeux vidéo) : les manquants attrapables dans le jeu choisi, avec leur localisation PokeAPI.",
       "Marque Go : le menu Mode propose aussi Go 1 (Pokédex, Shiny, Méga, Gmax, Chanceux, Parfait, Purifié, Obscur, XXS, XXL — cocher une forme ou un statut coche l'espèce en Pokédex forme unique) et Go 2 (une case par espèce, avec exclusions).",
     ],
   },
@@ -15688,11 +16114,358 @@ const HELP_CONTENT = {
       "Marque / Méthode / Détail / Emplacement : listes personnalisées — renommer une valeur ici la renomme partout où elle est utilisée (Shiny, Double, Event, Interjeu, filtres) ; retirer une valeur ne supprime aucune donnée existante.",
       "Catalogue Pokémon : ajout, renommage ou suppression d'une forme, répercuté dans toute l'app.",
       "Jeu (par marque) et Groupe de boîte (par jeu) : listes dédiées à ces deux usages précis.",
+      "Affichage (cet appareil) : thème sombre, clair ou comme le système, et taille du texte.",
       "Disponibilité par marque : choisis une marque, les pilules du haut montrent les Méthodes/Détails déjà disponibles pour elle (clic pour retirer), \"+ Ajouter\" propose celles qui ne le sont pas encore.",
       "Synchronisation Google Drive : renseigne l'URL du script Google et sa clé secrète (voir google-apps-script.gs) — toutes les données sont ensuite synchronisées automatiquement entre appareils, avec un miroir Excel sur le Drive. L'indicateur ☁️ de l'en-tête montre l'état (pastille verte : à jour, orange : envoi en attente, ⚠️ : erreur ou version à choisir) ; appuyer dessus synchronise immédiatement.",
     ],
   },
 };
+
+// ===== Historique des modifications (bloc "Dernières modifications" de l'onglet %) =====
+// Chaque écriture d'une clé ALL_KEYS (via window.storage.onChange) ajoute une entrée : libellé
+// lisible + "patch inverse" compact (seulement les valeurs précédentes de ce qui a changé), qui
+// permet d'annuler. Local à l'appareil (localStorage brut pkdx_history, jamais exporté ni
+// synchronisé), 10 entrées max. Écritures successives d'une même clé à moins de 5 s fusionnées
+// (saisie dans un champ). Toute opération de masse (import JSON/Excel, récupération Drive,
+// réinitialisation) efface l'historique : ses patchs ne s'appliqueraient plus aux nouvelles
+// données. Seule la dernière entrée est annulable (pile).
+const HISTORY_STORAGE_KEY = "pkdx_history";
+const HISTORY_MAX = 10;
+const HISTORY_MERGE_MS = 5000;
+const HISTORY_MAX_PATCH_CHARS = 300000;
+let historyPaused = false;
+function readHistory() {
+  try { return JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY)) || []; } catch (e) { return []; }
+}
+function writeHistory(list) {
+  try { localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(list)); }
+  catch (e) { try { localStorage.removeItem(HISTORY_STORAGE_KEY); } catch (e2) {} } // quota : l'historique cède toujours la place aux données
+  window.dispatchEvent(new Event("pkdx-history-change"));
+}
+// Opération de masse : plus d'historique (voir ci-dessus) jusqu'au rechargement de la page.
+function historyBulkReset() {
+  historyPaused = true;
+  writeHistory([]);
+}
+const isPlainObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+// Patch inverse prev → next : { obj: { clé: { v: ancienne } | null (absente) } }, { arr: { index:
+// ancien }, len: ancienne longueur }, ou { raw: ancienne chaîne }. null = aucun changement.
+function historyPatch(prev, next, prevRaw) {
+  if (isPlainObject(next) && (prev === null || isPlainObject(prev))) {
+    const p = prev || {};
+    const obj = {};
+    new Set([...Object.keys(p), ...Object.keys(next)]).forEach((k) => {
+      if (JSON.stringify(p[k]) !== JSON.stringify(next[k])) obj[k] = k in p ? { v: p[k] } : null;
+    });
+    return Object.keys(obj).length ? { obj } : null;
+  }
+  if (Array.isArray(next) && (prev === null || Array.isArray(prev))) {
+    const p = prev || [];
+    const arr = {};
+    let changed = p.length !== next.length;
+    for (let i = 0; i < Math.max(p.length, next.length); i++) {
+      if (JSON.stringify(p[i]) !== JSON.stringify(next[i])) { changed = true; if (i < p.length) arr[i] = p[i]; }
+    }
+    return changed ? { arr, len: p.length } : null;
+  }
+  return JSON.stringify(prev) === JSON.stringify(next) ? null : { raw: prevRaw };
+}
+// Composition : `older` (patch le plus ancien) l'emporte sur les éléments qu'il couvre déjà.
+function mergeHistoryPatches(older, newer) {
+  if (older.obj && newer.obj) return { obj: { ...newer.obj, ...older.obj } };
+  if (older.arr && newer.arr) return { arr: { ...newer.arr, ...older.arr }, len: older.len };
+  return older;
+}
+function historyApplyPatch(current, patch) {
+  if ("raw" in patch) return patch.raw;
+  if (patch.obj) {
+    const next = { ...(isPlainObject(current) ? current : {}) };
+    Object.keys(patch.obj).forEach((k) => { if (patch.obj[k]) next[k] = patch.obj[k].v; else delete next[k]; });
+    return JSON.stringify(next);
+  }
+  const next = (Array.isArray(current) ? current : []).slice(0, patch.len);
+  while (next.length < patch.len) next.push(null);
+  Object.keys(patch.arr).forEach((i) => { next[i] = patch.arr[i]; });
+  return JSON.stringify(next);
+}
+// Nom lisible d'une clé de capture : "nom|forme" → "nom · forme", numéro national → nom d'espèce.
+function historyNameOf(k) {
+  const str = String(k);
+  if (!str.includes("|")) {
+    const f = NAT_ALL_FORMS.find((x) => String(x.n) === str);
+    return f ? f.nom : str;
+  }
+  const parts = str.split("|");
+  const nom = parts.length > 2 ? parts[1] : parts[0];
+  const forme = parts.length > 2 ? parts[2] : parts[1];
+  return forme ? `${nom} · ${forme}` : nom;
+}
+function historyList(names) {
+  return names.length === 1 ? names[0] : `${names[0]} et ${names.length - 1} autre${names.length > 2 ? "s" : ""}`;
+}
+const HISTORY_KEY_LABELS = {
+  shiny_catches: "Shiny", double_catches: "Double", custom_events: "Event", custom_interjeu: "Interjeu",
+  home2: "Home 2", go2: "Go 2", alpha_caught: "Alpha", manual_caught: "National (Forme)",
+  game_jeu_overrides: "Jeu - DO", game_tab_sources: "En jeu", catalog_overrides: "Catalogue",
+  catalog_additions: "Catalogue", catalog_deletions: "Catalogue", evolution_chain_overrides: "Chaînes d'évolution",
+  custom_marques: "Marques", custom_modes: "Méthodes", custom_locations: "Emplacements", custom_details: "Détails",
+  custom_jeux: "Jeu par marque", custom_box_groups: "Groupes de boîte", custom_jeu_views: "Vues Jeu",
+};
+function historyKeyLabel(key) {
+  if (key.startsWith("caught_")) return key.slice(7);
+  if (key.startsWith("go1_")) return "Go 1 " + key.slice(4).replace(/_/g, " ");
+  return HISTORY_KEY_LABELS[key] || "Paramètres";
+}
+// Libellé d'une entrée, ou null si rien de significatif (ex. écriture initiale de valeurs à 0).
+function describeHistory(key, patch, next) {
+  const label = historyKeyLabel(key);
+  const on = [], off = [], edited = [];
+  const truthy = (v) => !!v && !(Array.isArray(v) && v.length === 0);
+  const flagDiff = (oldDict, newDict, keys) => keys.forEach((k) => {
+    const a = truthy(oldDict[k]), b = truthy(newDict[k]);
+    if (a !== b) (b ? on : off).push(historyNameOf(k));
+  });
+  if (patch.obj && key === "home2" && patch.obj.caught !== undefined) {
+    const oldC = (patch.obj.caught && patch.obj.caught.v) || {};
+    const newC = (next && next.caught) || {};
+    flagDiff(oldC, newC, Array.from(new Set([...Object.keys(oldC), ...Object.keys(newC)])));
+  } else if (patch.obj && (key === "shiny_catches" || key === "double_catches")) {
+    Object.keys(patch.obj).forEach((k) => {
+      const before = patch.obj[k] ? (patch.obj[k].v || []).length : 0;
+      const after = ((next && next[k]) || []).length;
+      (after > before ? on : after < before ? off : edited).push(historyNameOf(k));
+    });
+  } else if (patch.obj && (key === "game_tab_sources" || key === "game_jeu_overrides")) {
+    Object.keys(patch.obj).forEach((marque) => edited.push(marque));
+  } else if (patch.obj) {
+    const oldDict = {};
+    Object.keys(patch.obj).forEach((k) => { if (patch.obj[k]) oldDict[k] = patch.obj[k].v; });
+    flagDiff(oldDict, next || {}, Object.keys(patch.obj));
+  } else if (patch.arr && (key === "custom_events" || key === "custom_interjeu")) {
+    const list = Array.isArray(next) ? next : [];
+    Object.keys(patch.arr).forEach((i) => {
+      const before = patch.arr[i];
+      const item = list[i] || before;
+      const name = item ? historyNameOf(item.nom + "|" + (item.forme || "")) : "?";
+      if (!list[i]) off.push(name);
+      else if (key === "custom_events" && before && !!before.attrape !== !!list[i].attrape) (list[i].attrape ? on : off).push(name);
+      else edited.push(name);
+    });
+    for (let i = patch.len; i < list.length; i++) if (!(i in patch.arr)) on.push(historyNameOf(list[i].nom + "|" + (list[i].forme || "")));
+  } else {
+    return `${label} modifié`;
+  }
+  const verbs = key.startsWith("caught_") || key.startsWith("go1_") || key === "home2" || key === "go2" || key === "alpha_caught" || key === "manual_caught" || key === "custom_events"
+    ? ["coché", "décoché"] : ["ajouté", "retiré"];
+  const parts = [];
+  if (on.length) parts.push(`${verbs[0]} : ${historyList(on)}`);
+  if (off.length) parts.push(`${verbs[1]} : ${historyList(off)}`);
+  if (edited.length) parts.push(`modifié : ${historyList(edited)}`);
+  if (parts.length) return `${label} — ${parts.join(" · ")}`;
+  return verbs[0] === "coché" ? null : `${label} modifié`;
+}
+function recordHistory(key, prevRaw, nextRaw) {
+  if (historyPaused || !ALL_KEYS.includes(key)) return;
+  let prev, next;
+  try { prev = prevRaw == null ? null : JSON.parse(prevRaw); next = JSON.parse(nextRaw); } catch (e) { return; }
+  // Première écriture d'une clé = initialisation (amorçage des catalogues, migrations) : pas une action.
+  if (prevRaw == null) return;
+  const patch = historyPatch(prev, next, prevRaw);
+  if (!patch) return;
+  const list = readHistory();
+  const last = list[0];
+  const now = Date.now();
+  let entry;
+  if (last && last.key === key && now - last.at < HISTORY_MERGE_MS) {
+    entry = { ...last, at: now, patch: mergeHistoryPatches(last.patch, patch) };
+    list.shift();
+  } else {
+    entry = { id: now + "-" + Math.random().toString(36).slice(2, 7), key, at: now, patch };
+  }
+  entry.label = describeHistory(key, entry.patch, next);
+  if (!entry.label) { writeHistory(list); return; } // fusion devenue neutre (ex. coché puis décoché)
+  entry.undoable = JSON.stringify(entry.patch).length <= HISTORY_MAX_PATCH_CHARS;
+  if (!entry.undoable) entry.patch = null;
+  writeHistory([entry, ...list].slice(0, HISTORY_MAX));
+}
+window.storage.onChange = recordHistory;
+// Annule la dernière entrée (pile) puis recharge, comme après toute écriture de masse.
+async function undoLastHistoryEntry() {
+  const [entry, ...rest] = readHistory();
+  if (!entry || !entry.undoable) return;
+  let current = null;
+  try { const raw = localStorage.getItem("pkdx_" + entry.key); current = raw == null ? null : JSON.parse(raw); } catch (e) {}
+  const value = historyApplyPatch(current, entry.patch);
+  historyPaused = true;
+  if (value == null) await window.storage.delete(entry.key);
+  else await window.storage.set(entry.key, value);
+  writeHistory(rest);
+  window.location.reload();
+}
+function useHistoryLog() {
+  const [list, setList] = useState(readHistory);
+  useEffect(() => {
+    const refresh = () => setList(readHistory());
+    window.addEventListener("pkdx-history-change", refresh);
+    return () => window.removeEventListener("pkdx-history-change", refresh);
+  }, []);
+  return list;
+}
+function formatHistoryAge(at) {
+  const min = Math.round((Date.now() - at) / 60000);
+  if (min < 1) return "à l'instant";
+  if (min < 60) return `il y a ${min} min`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `il y a ${h} h`;
+  return new Date(at).toLocaleDateString("fr-FR");
+}
+// Bloc repliable de l'onglet % : 10 dernières modifications, toutes catégories, annulation de la dernière.
+function HistoryPanel() {
+  const list = useHistoryLog();
+  const [open, setOpen] = useState(false);
+  if (!list.length) return null;
+  return (
+    <div style={{ background: PANEL2, border: `1px solid ${LINE}`, borderRadius: 16, padding: "10px 14px", marginTop: 10 }}>
+      <button onClick={() => setOpen((o) => !o)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", background: "transparent", border: "none", cursor: "pointer", padding: 0 }}>
+        <span style={{ fontFamily: "Inter, sans-serif", fontWeight: 700, fontSize: 13, color: TXT }}>🕘 Dernières modifications</span>
+        <span style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: MUTED }}>{list.length} {open ? "▾" : "▸"}</span>
+      </button>
+      {open && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
+          {list.map((h, i) => (
+            <div key={h.id} style={{ display: "flex", alignItems: "center", gap: 10, fontFamily: "Inter, sans-serif", fontSize: 12 }}>
+              <span style={{ color: MUTED, flexShrink: 0, minWidth: 74 }}>{formatHistoryAge(h.at)}</span>
+              <span style={{ color: TXT, flex: 1, minWidth: 0 }}>{h.label}</span>
+              {i === 0 && h.undoable && (
+                <button onClick={undoLastHistoryEntry} style={{ ...btnGhost, padding: "4px 10px", fontSize: 11.5, flexShrink: 0 }}>↶ Annuler</button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Raccourcis clavier globaux (ordinateur) — ignorés pendant la saisie dans un champ :
+//  « / » ouvre la recherche globale ; « Échap » ferme la fiche ouverte (bouton FicheCloseButton
+//  le plus récent), sinon la recherche globale ; « Espace » bascule Attrapé dans la fiche ouverte
+//  (FicheCaughtToggle). Les flèches ←/→ restent gérées par useCardSwipeNav.
+function useGlobalShortcuts({ onSearch, onEscape }) {
+  const ref = useRef({ onSearch, onEscape });
+  ref.current = { onSearch, onEscape };
+  useEffect(() => {
+    const lastOf = (sel) => { const all = document.querySelectorAll(sel); return all.length ? all[all.length - 1] : null; };
+    const onKey = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const el = document.activeElement;
+      const typing = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+      if (e.key === "Escape") {
+        if (typing) { el.blur(); return; }
+        const close = lastOf("[data-fiche-close]");
+        if (close) close.click(); else ref.current.onEscape();
+        return;
+      }
+      if (typing) return;
+      if (e.key === "/") { e.preventDefault(); ref.current.onSearch(); return; }
+      if (e.key === " ") {
+        const toggle = lastOf("[data-fiche-toggle]");
+        if (toggle) { e.preventDefault(); toggle.click(); }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}
+
+// Recherche globale (🔍 de l'en-tête ou touche « / ») : où se trouve un Pokémon dans toute la
+// collection — chaque marque qui le contient (verte si attrapé), Shiny, Double, Event, Interjeu,
+// Home 2. Un clic sur une pastille ouvre l'onglet correspondant filtré sur ce nom (onNavigate).
+const GLOBAL_SEARCH_MAX = 40;
+function GlobalSearchModal({ onClose, onNavigate }) {
+  const [query, setQuery] = useState("");
+  const [gameFlags, setGameFlags] = useState(null);
+  const { catches: shinyCatches } = useShinyCatches();
+  const { catches: doubleCatches } = useDoubleCatches();
+  const { events } = useCustomEvents();
+  const { items: interjeu } = useCustomInterjeu();
+  const { caught: home2Caught } = useHome2();
+  useEffect(() => {
+    (async () => {
+      const flags = {};
+      for (const g of GAME_ORDER) flags[g] = await readGameCaughtDict(g);
+      setGameFlags(flags);
+    })();
+  }, []);
+  // Marques contenant chaque forme (clé nom|forme → [codes de GAME_ORDER]).
+  const marquesByKey = useMemo(() => {
+    const map = {};
+    GAME_ORDER.forEach((g) => (DATA.games[g] || []).forEach((r) => {
+      const key = r[1] + "|" + (r[2] || "");
+      (map[key] || (map[key] = [])).push(g);
+    }));
+    return map;
+  }, []);
+  const results = useMemo(() => {
+    const q = stripAccents(query.trim()).toLowerCase();
+    if (q.length < 2) return [];
+    return NAT_ALL_FORMS.filter((f) => stripAccents(f.nom + " " + (f.forme || "")).toLowerCase().includes(q));
+  }, [query]);
+  const countWhere = (list, match) => (list || []).filter(match).length;
+  const chip = (label, color, active, onClick, title) => <ChoiceChip key={label} label={label} color={color} active={active} onClick={onClick} title={title} />;
+  return (
+    <div style={{ ...dialogOverlayStyle(110), alignItems: "flex-start" }} onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} style={{ ...dialogPanelStyle(640), maxHeight: "85vh", display: "flex", flexDirection: "column" }}>
+        <input
+          autoFocus
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Rechercher un Pokémon dans toute la collection…"
+          style={{ ...inputStyle, flex: "none", width: "100%", marginBottom: 10 }}
+        />
+        <div style={{ overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
+          {query.trim().length >= 2 && results.length === 0 && (
+            <div style={{ fontFamily: "Inter, sans-serif", fontSize: 12, color: MUTED }}>Aucun Pokémon trouvé.</div>
+          )}
+          {results.slice(0, GLOBAL_SEARCH_MAX).map((f) => {
+            const same = (x) => x.nom === f.nom && (x.forme || null) === (f.forme || null);
+            const shinyN = ((shinyCatches && shinyCatches[f.key]) || []).length;
+            const doubleN = ((doubleCatches && doubleCatches[f.key]) || []).length;
+            const eventN = countWhere(events, (e) => same(e) && e.attrape);
+            const interjeuN = countWhere(interjeu, (it) => same(it) || (it.nomApres === f.nom && (it.formeApres || null) === (f.forme || null)));
+            const inHome2 = !!(DATA.homeDex && DATA.homeDex[f.key]);
+            return (
+              <div key={f.key} style={{ background: PANEL, border: `1px solid ${LINE}`, borderRadius: 14, padding: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+                  <Sprite nom={f.nom} forme={f.forme} size={36} />
+                  <span style={{ fontFamily: "monospace", fontSize: 11, color: MUTED }}>{f.n}</span>
+                  <button
+                    onClick={() => onNavigate("national", f.nom)}
+                    title="Ouvrir dans National"
+                    style={{ background: "transparent", border: "none", padding: 0, cursor: "pointer", textAlign: "left", fontFamily: "Inter, sans-serif", fontSize: 13.5, fontWeight: 700, color: TXT }}
+                  >{f.nom}{f.forme ? <span style={{ color: MUTED, fontWeight: 400 }}> · {f.forme}</span> : null}</button>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                  {(marquesByKey[f.key] || []).map((g) => chip(g, OK, !!(gameFlags && gameFlags[g] && gameFlags[g][f.key]), () => onNavigate(g, f.nom), "Ouvrir l'onglet " + g))}
+                  {chip(`✦ Shiny ${shinyN}`, GOLD, shinyN > 0, () => onNavigate("shiny", f.nom))}
+                  {chip(`Double ${doubleN}`, LIGHTRED, doubleN > 0, () => onNavigate("double", f.nom))}
+                  {chip(`Event ${eventN}`, EVENTORANGE, eventN > 0, () => onNavigate("event", f.nom))}
+                  {chip(`Interjeu ${interjeuN}`, INTERJEU, interjeuN > 0, () => onNavigate("interjeu", f.nom))}
+                  {inHome2 && chip(`Home 2 ${home2Caught && home2Caught[f.key] ? "✓" : "✗"}`, LIGHTBLUE, !!(home2Caught && home2Caught[f.key]), () => onNavigate("home2", f.nom))}
+                </div>
+              </div>
+            );
+          })}
+          {results.length > GLOBAL_SEARCH_MAX && (
+            <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11.5, color: MUTED }}>
+              {results.length - GLOBAL_SEARCH_MAX} autres résultats — précise la recherche.
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function HelpModal({ tab, onClose }) {
   const key = GAME_ORDER.includes(tab) ? "game" : tab;
@@ -16023,7 +16796,7 @@ function Go1SpeciesModal({ nat, nom, forme, onClose, onChanged, navIndex, navTot
         center={(
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <CatalogQuickEditButton nom={nom} forme={forme} style={GLASS_ROUND_BTN} />
-            <button onClick={onClose} title="Fermer" style={{ ...GLASS_ROUND_BTN, fontSize: 20 }}>×</button>
+            <FicheCloseButton onClick={onClose} />
           </div>
         )}
       />
@@ -16252,7 +17025,7 @@ function FamilyNumbersPanel({ summary, color, count, copier, onBeforeCopy }) {
       <div style={{ fontFamily: "Inter, sans-serif", fontSize: 12, color: MUTED }}>{summary}</div>
       <button
         onClick={() => { if (onBeforeCopy) onBeforeCopy(); copier.copy(); }}
-        style={{ ...tabActive, background: color, color: BG }}
+        style={{ ...tabActive, background: color, color: INK }}
         disabled={count === 0}
       >📋 Copier la liste ({count})</button>
       {copier.feedback && (
@@ -16346,7 +17119,7 @@ function ChecklistBody({ items, viewMode, cols, isCaught, onToggle, onOpen, open
                 border: `2px solid ${c ? LIGHTBLUE : MUTED}`,
                 background: c ? LIGHTBLUE : "transparent",
                 display: "flex", alignItems: "center", justifyContent: "center",
-                color: BG, fontSize: 13, fontWeight: 900, cursor: "pointer",
+                color: INK, fontSize: 13, fontWeight: 900, cursor: "pointer",
               }}
             >{c ? "✓" : ""}</button>
             <div
@@ -16786,14 +17559,8 @@ function JeuMultiSourceModal({ nom, forme, marque, currentGroup, options, curren
             center={(
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <CatalogQuickEditButton nom={nom} forme={forme} style={GLASS_ROUND_BTN} />
-                {showHome && (
-                  <button
-                    onClick={() => setHome((h) => !h)}
-                    title={home ? "Attrapé — clique pour décocher" : "Marquer comme attrapé"}
-                    style={{ ...GLASS_ROUND_BTN, background: home ? OK : GOLD, color: BG, border: "none", fontSize: 20, fontWeight: 800 }}
-                  >{home ? "✓" : "+"}</button>
-                )}
-                <button onClick={onCancel} title="Fermer" style={{ ...GLASS_ROUND_BTN, fontSize: 20 }}>×</button>
+                {showHome && <FicheCaughtToggle caught={home} onClick={() => setHome((h) => !h)} />}
+                <FicheCloseButton onClick={onCancel} />
                 <SaveButton dirty={isDirty} onClick={() => onSave({ group, jeu, home, gameKeys: Array.from(checked), numero })} />
               </div>
             )}
@@ -16922,7 +17689,7 @@ function useHome2() {
   };
 }
 
-function Home2View({ filterCache }) {
+function Home2View({ filterCache, initialFilter, onConsumeFilter }) {
   const { caught, ready, toggle, uncheckMany } = useHome2();
   const [mode, setMode] = useCachedState(filterCache, "home2", "mode", "forme"); // "forme" | "espece"
   const [viewMode, setViewMode] = useCachedState(filterCache, "home2", "viewMode", "list");
@@ -17026,6 +17793,14 @@ function Home2View({ filterCache }) {
   };
 
   const resetFilters = () => { setFilter("all"); setRegion(null); };
+  // Filtre reçu (recherche globale) — même patron que les autres onglets.
+  useEffect(() => {
+    if (!initialFilter) return;
+    resetFilters();
+    if (initialFilter.search) setSearch(initialFilter.search);
+    if (onConsumeFilter) onConsumeFilter();
+    // eslint-disable-next-line
+  }, [initialFilter]);
 
   if (!ready) return <LoadingScreen />;
 
@@ -17412,17 +18187,30 @@ function Go2View({ filterCache, modeMenuItem, autoOpenKey }) {
 const DESKTOP_MIN_WIDTH = 1100;
 const FICHE_DRAWER_WIDTH = 560;
 const APP_GLOBAL_CSS = `
+  :root, html[data-theme="dark"] { ${themeVarsCss(UI_THEMES.dark)} }
+  html[data-theme="light"] { ${themeVarsCss(UI_THEMES.light)} }
+  @media (prefers-color-scheme: light) { html[data-theme="auto"] { ${themeVarsCss(UI_THEMES.light)} } }
+  body { background: var(--pkdx-bg); }
+  #root { zoom: var(--pkdx-zoom, 1); }
   @media print {
     .no-print { display: none !important; }
     body, #root { background: white !important; }
   }
   .pkdx-numero-input::placeholder { color: ${TXT}; opacity: 1; }
+  .pkdx-card-open { outline: 2px solid ${ACCENT}; outline-offset: 2px; }
+  .pkdx-card-selected { outline: 2px dashed ${GOLD}; outline-offset: 2px; }
+  @media (max-width: 480px) {
+    .pkdx-tabbar { gap: 4px !important; padding: 7px 5px !important; }
+    .pkdx-tabbar > button { padding-left: 10px !important; padding-right: 10px !important; }
+  }
   @media (min-width: ${DESKTOP_MIN_WIDTH}px) {
-    .pkdx-fiche-overlay { justify-content: flex-end !important; align-items: stretch !important; padding: 0 !important; background: rgba(0,0,0,0.35) !important; }
-    .pkdx-fiche-wrap { max-width: ${FICHE_DRAWER_WIDTH}px !important; width: ${FICHE_DRAWER_WIDTH}px !important; height: 100vh; }
+    .pkdx-fiche-overlay { justify-content: flex-end !important; align-items: stretch !important; padding: 0 !important; background: transparent !important; pointer-events: none; }
+    .pkdx-fiche-overlay > * { pointer-events: auto; }
+    .pkdx-main:has(.pkdx-fiche-overlay) { max-width: none !important; margin: 0 ${FICHE_DRAWER_WIDTH}px 0 0 !important; }
+    .pkdx-fiche-wrap { max-width: ${FICHE_DRAWER_WIDTH}px !important; width: ${FICHE_DRAWER_WIDTH}px !important; height: calc(100vh / var(--pkdx-zoom, 1)); }
     .pkdx-fiche-panel {
       max-width: ${FICHE_DRAWER_WIDTH}px !important; width: ${FICHE_DRAWER_WIDTH}px !important;
-      height: 100vh; max-height: none !important; border-radius: 0 !important;
+      height: calc(100vh / var(--pkdx-zoom, 1)); max-height: none !important; border-radius: 0 !important;
       border-width: 0 0 0 1px !important; padding: 24px 28px 100px !important;
       box-shadow: -16px 0 40px rgba(0,0,0,0.35);
     }
@@ -17443,6 +18231,8 @@ function App() {
   const [ioMsg, setIoMsg] = useState("");
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [showGlobalSearch, setShowGlobalSearch] = useState(false);
+  const [pendingHome2Filter, setPendingHome2Filter] = useState(null); // { search } transmis par la recherche globale
   const [pendingFilter, setPendingFilter] = useState(null); // { region, status } transmis depuis l'onglet Progression vers un onglet jeu
   const [pendingShinyFilter, setPendingShinyFilter] = useState(null); // { region, status, marque } transmis depuis l'onglet Progression vers l'onglet Shiny
   const [pendingNationalFilter, setPendingNationalFilter] = useState(null); // { region, status, marque } transmis vers l'onglet National
@@ -17454,6 +18244,7 @@ function App() {
   // Applique un objet de sauvegarde (même forme que buildExportOut) au stockage local — utilisé
   // à la fois par l'import JSON classique et par la synchronisation Google Drive (récupération).
   const applyImportedObject = async (parsed) => {
+    historyBulkReset();
     for (const k of ALL_KEYS) {
       if (parsed[k] !== undefined) {
         await window.storage.set(k, parsed[k], false);
@@ -17499,6 +18290,16 @@ function App() {
   }, [tab]);
 
   // Ouvre un onglet jeu avec un filtre région/statut/Jeu-DO prérempli (depuis l'onglet Progression).
+  // Recherche globale : ouvre l'onglet demandé filtré sur le nom du Pokémon (filtres remis à zéro).
+  const openSearchResult = (tabKey, nom) => {
+    setShowGlobalSearch(false);
+    const f = { search: nom };
+    if (GAME_ORDER.includes(tabKey)) setPendingFilter(f);
+    else ({ national: setPendingNationalFilter, shiny: setPendingShinyFilter, double: setPendingDoubleFilter,
+      event: setPendingEventFilter, interjeu: setPendingInterjeuFilter, home2: setPendingHome2Filter })[tabKey](f);
+    setTab(tabKey);
+  };
+
   const openGame = (gameKey, region, status, jeu) => {
     setPendingFilter({ region, status, jeu });
     setTab(gameKey);
@@ -17627,6 +18428,7 @@ function App() {
     setShowExcelImportModal(false);
     setPendingExcelWb(null);
     if (!wb) return;
+    historyBulkReset();
     try {
       const touched = await applyExcelWorkbookImport(wb, mode);
       if (touched > 0) {
@@ -17655,6 +18457,7 @@ function App() {
   };
 
   const resetAllData = async () => {
+    historyBulkReset();
     // Export de sécurité automatique juste avant d'effacer, pour ne jamais perdre de données
     // même en cas d'oubli d'export manuel (voir doc §7bis).
     const out = await buildExportOut();
@@ -17684,6 +18487,11 @@ function App() {
     setIoMsg("Sauvegarde exportée automatiquement, puis toutes les données réinitialisées — rechargement…");
     setTimeout(() => window.location.reload(), 1200);
   };
+
+  useGlobalShortcuts({
+    onSearch: () => setShowGlobalSearch(true),
+    onEscape: () => setShowGlobalSearch(false),
+  });
 
   // Synchronisation Google Drive (moteur au niveau module, voir driveSmartSync) : fonctions de l'app
   // rafraîchies à chaque rendu, puis démarrage unique de la synchro automatique au montage.
@@ -17725,6 +18533,14 @@ function App() {
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "nowrap", overflowX: "auto" }}>
             {ioMsg && <span style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: MUTED, whiteSpace: "nowrap" }}>{ioMsg}</span>}
             <DriveSyncButton onUnconfigured={() => setTab("settings")} />
+            <button
+              onClick={() => setShowGlobalSearch(true)}
+              title="Rechercher dans toute la collection (/)"
+              style={{
+                background: "transparent", border: "none", cursor: "pointer", padding: "4px 6px",
+                fontSize: 17, lineHeight: 1, flexShrink: 0, color: MUTED,
+              }}
+            >🔍</button>
             <button
               onClick={() => setShowHelp(true)}
               title="Aide sur cet onglet"
@@ -17786,6 +18602,7 @@ function App() {
       )}
 
       {showHelp && <HelpModal tab={tab} onClose={() => setShowHelp(false)} />}
+      {showGlobalSearch && <GlobalSearchModal onClose={() => setShowGlobalSearch(false)} onNavigate={openSearchResult} />}
 
       {showResetConfirm && (
         <div style={dialogOverlayStyle()}>
@@ -17804,7 +18621,7 @@ function App() {
         </div>
       )}
 
-      <div className="no-print" style={{
+      <div style={{
         position: "fixed", bottom: 14, left: "50%", zIndex: 30,
         display: "flex", gap: 6, padding: "8px 10px", overflowX: "auto",
         borderRadius: 26, border: GLASS_BORDER, background: GLASS_BG,
@@ -17812,7 +18629,7 @@ function App() {
         maxWidth: "calc(100vw - 24px)",
         transform: "translateX(-50%) translateZ(0)", WebkitTransform: "translateX(-50%) translateZ(0)",
         marginBottom: "env(safe-area-inset-bottom, 0px)",
-      }} ref={scrollRef}>
+      }} ref={scrollRef} className="no-print pkdx-tabbar">
         <button onClick={() => setTab("overview")} style={pillStyle(tab === "overview", OK)}>%</button>
         <button onClick={() => setTab("national")} style={pillStyle(tab === "national", DARKBLUE)}>National</button>
         <button onClick={() => setTab("shiny")} style={pillStyle(tab === "shiny", GOLD)}>Shiny</button>
@@ -17843,7 +18660,11 @@ function App() {
           />
         )}
         {tab === "home2" && (
-          <Home2View filterCache={filterCache} />
+          <Home2View
+            filterCache={filterCache}
+            initialFilter={pendingHome2Filter}
+            onConsumeFilter={() => setPendingHome2Filter(null)}
+          />
         )}
         {GAME_ORDER.includes(tab) && (
           <GameView
