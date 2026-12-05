@@ -540,7 +540,7 @@ function driveStart() {
 const ACCENT = "#E4572E";
 // Numéro de version du fichier HTML — format année.mois.jour.heure(24h).minute, correspondant
 // au moment de génération de ce fichier. Affiché uniquement dans Paramètres, à côté du titre.
-const APP_VERSION = "2026.12.02.21.30";
+const APP_VERSION = "2026.12.05.08.31";
 const GOLD = "#FFEB3B";
 const OK = "#4CAF83";
 const INFO = "#4A9DE0";
@@ -2481,65 +2481,8 @@ function BulkSelectPanel({ selection, setSelection, visibleIndices, familyIndice
   );
 }
 
-// Panneau "Prochaines cibles" (onglets jeu dont la marque a des jeux vidéo) : Pokémon manquants
-// dans la marque mais explicitement attrapables dans le jeu choisi (jeuVideo === true), avec leur
-// localisation PokeAPI dans ce jeu. "Afficher dans la liste" pose les filtres équivalents
-// (Statut Manquant + Disponibilité = ce jeu).
-const TARGETS_PAGE = 15;
-function TargetsPanel({ games, game, setGame, rows, isCaught, onShowInList, onOpen }) {
-  const [limit, setLimit] = useState(TARGETS_PAGE);
-  const targets = useMemo(
-    () => rows.map((r, i) => ({ i, nom: r[1], forme: r[2] || null }))
-      .filter((t) => !isCaught(t.i) && jeuVideoFor(t.nom, t.forme)[game] === true),
-    // eslint-disable-next-line
-    [rows, game, isCaught]
-  );
-  const versionSlug = JEU_VIDEO_KEY_TO_POKEAPI_VERSION[game];
-  const label = (games.find((g) => g.key === game) || {}).label || game;
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-        {games.map((g) => (
-          <ChoiceChip key={g.key} label={g.label} active={g.key === game} color={ACCENT} onClick={() => { setGame(g.key); setLimit(TARGETS_PAGE); }} />
-        ))}
-      </div>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <span style={{ fontFamily: "Inter, sans-serif", fontSize: 12.5, color: TXT, fontWeight: 700 }}>
-          {targets.length} manquant{targets.length > 1 ? "s" : ""} attrapable{targets.length > 1 ? "s" : ""} dans {label}
-        </span>
-        {targets.length > 0 && <button onClick={() => onShowInList(game)} style={{ ...btnGhost, padding: "5px 10px", fontSize: 11.5, flexShrink: 0 }}>Afficher dans la liste</button>}
-      </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        {targets.slice(0, limit).map((t) => (
-          <button key={t.i} onClick={() => onOpen(t.i)} style={{ display: "flex", alignItems: "center", gap: 8, background: PANEL, border: `1px solid ${LINE}`, borderRadius: 10, padding: "5px 8px", cursor: "pointer", textAlign: "left" }}>
-            <Sprite nom={t.nom} forme={t.forme} size={28} />
-            <span style={{ flex: 1, minWidth: 0 }}>
-              <span style={{ display: "block", fontFamily: "Inter, sans-serif", fontSize: 12.5, fontWeight: 700, color: TXT }}>{t.nom}{t.forme ? <span style={{ color: MUTED, fontWeight: 400 }}> · {t.forme}</span> : null}</span>
-              {versionSlug && <TargetLocation nom={t.nom} forme={t.forme} versionSlug={versionSlug} />}
-            </span>
-          </button>
-        ))}
-      </div>
-      {targets.length > limit && <button onClick={() => setLimit((l) => l + TARGETS_PAGE)} style={{ ...btnGhost, alignSelf: "center" }}>Voir plus ({targets.length - limit})</button>}
-    </div>
-  );
-}
-function TargetLocation({ nom, forme, versionSlug }) {
-  const [text, setText] = useState("…");
-  useEffect(() => {
-    let cancelled = false;
-    const natId = nationalDexIdFor(nom, forme);
-    if (!natId) { setText(""); return; }
-    fetchEncountersByVersion(natId)
-      .then((byVersion) => { if (!cancelled) setText(byVersion[versionSlug] || "Pas de rencontre sauvage connue"); })
-      .catch(() => { if (!cancelled) setText(""); });
-    return () => { cancelled = true; };
-  }, [nom, forme, versionSlug]);
-  return text ? <span style={{ display: "block", fontFamily: "Inter, sans-serif", fontSize: 11, color: MUTED }}>{text}</span> : null;
-}
-
 // Pastille de choix compacte, largeur selon le libellé (TogglePill, elle, a une largeur fixe
-// pensée pour 2 pilules par ligne dans les fiches) : recherche globale, cibles, graphique, Affichage.
+// pensée pour 2 pilules par ligne dans les fiches) : recherche globale, graphique, Affichage.
 function ChoiceChip({ label, active, color, onClick, title }) {
   return (
     <button
@@ -4043,11 +3986,6 @@ const BarIcon = {
       <rect x="3" y="3" width="8" height="8" rx="2" /><polyline points="5,7 6.6,8.6 9.2,5.6" />
       <rect x="13" y="13" width="8" height="8" rx="2" /><polyline points="15,17 16.6,18.6 19.2,15.6" />
       <line x1="14" y1="6" x2="21" y2="6" /><line x1="3" y1="17" x2="10" y2="17" />
-    </svg>
-  ),
-  target: (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4.5" /><circle cx="12" cy="12" r="1" fill="#fff" />
     </svg>
   ),
   dex: (
@@ -5887,8 +5825,6 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
   // Sélection multiple (menu ☑) : null = mode normal ; Set d'indices de `rows` en mode sélection,
   // où un appui sur une carte la (dé)sélectionne au lieu de la cocher/ouvrir.
   const [selection, setSelection] = useState(null);
-  // Prochaines cibles (menu 🎯) : jeu vidéo choisi, mémorisé par onglet.
-  const [targetGame, setTargetGame] = useCachedState(filterCache, gameKey, "targetGame", null);
   // Options d'affichage du menu Vue et filtre Groupe de boîte : mémorisés par onglet comme les
   // autres filtres (useCachedState), pour ne pas être perdus en changeant d'onglet.
   const [showBoxGroup, setShowBoxGroup] = useCachedState(filterCache, gameKey, "showBoxGroup", false); // groupe sous le nom
@@ -6606,20 +6542,6 @@ function GameView({ gameKey, rows, baseline, initialFilter, onConsumeFilter, onO
               );
             },
           },
-          ...(allMarqueGames.length > 0 ? [{
-            key: "targets", title: "Prochaines cibles", icon: BarIcon.target,
-            render: (close) => (
-              <TargetsPanel
-                games={allMarqueGames}
-                game={targetGame && allMarqueGames.some((g) => g.key === targetGame) ? targetGame : allMarqueGames[0].key}
-                setGame={setTargetGame}
-                rows={rows}
-                isCaught={(i) => !!(displayEffective && displayEffective[i])}
-                onShowInList={(g) => { resetFilters(); setFilter("missing"); setDispoFilter(new Set([g])); close(); }}
-                onOpen={(i) => { setGroupEditTarget(i); close(); }}
-              />
-            ),
-          }] : []),
           {
             key: "filters", title: "Filtres", icon: BarIcon.filter, active: anyFilterActive,
             render: () => (
@@ -16096,7 +16018,6 @@ const HELP_CONTENT = {
       "Fiche de capture : pilules \"Disponible dans\" pour indiquer dans quel(s) jeu(x) de la marque (et sur Home) ce Pokémon existe réellement.",
       "Filtres : Statut, Région, Groupe de boîte, Jeu - DO, Disponibilité (marques à vues), Taille (LA/LZA), Dynamax (marques à formes Gmax), Sorti (Go).",
       "☑ Sélection multiple : en mode sélection, un appui sélectionne la carte ; sélectionne aussi tous les affichés, une boîte entière ou les familles, puis marque tout Attrapé ou Manquant.",
-      "🎯 Prochaines cibles (marques à jeux vidéo) : les manquants attrapables dans le jeu choisi, avec leur localisation PokeAPI.",
       "Marque Go : le menu Mode propose aussi Go 1 (Pokédex, Shiny, Méga, Gmax, Chanceux, Parfait, Purifié, Obscur, XXS, XXL — cocher une forme ou un statut coche l'espèce en Pokédex forme unique) et Go 2 (une case par espèce, avec exclusions).",
     ],
   },

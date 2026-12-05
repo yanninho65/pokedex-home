@@ -2,7 +2,7 @@
 // CACHE_VERSION à synchroniser avec APP_VERSION à chaque livraison qui touche l'app shell
 // (index.html, manifest.json, icônes, ou la liste des CDN ci-dessous) : changer cette chaîne
 // suffit à invalider l'ancien cache au prochain chargement (voir "activate" plus bas).
-const CACHE_VERSION = "2026.12.02.21.30";
+const CACHE_VERSION = "2026.12.05.08.31";
 const CACHE_NAME = `pokedex-shell-${CACHE_VERSION}`;
 // Images Pokémon (artworks et sprites PokeAPI) : cache séparé, NON versionné — il survit aux
 // nouvelles versions de l'app (les images ne changent jamais) et rend les images disponibles hors
